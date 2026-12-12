@@ -1,0 +1,23 @@
+{
+  "number": 4,
+  "state": "closed",
+  "draft": false,
+  "merged_at": "2026-12-12T10:24:27Z",
+  "changed_files": 25,
+  "title": "Worktree support",
+  "body": "Add job worktrees.",
+  "user": {
+    "login": "author"
+  },
+  "head": {
+    "ref": "agent/7-worktrees",
+    "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "repo": {
+      "full_name": "example/game"
+    }
+  },
+  "base": {
+    "ref": "main",
+    "sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  }
+}

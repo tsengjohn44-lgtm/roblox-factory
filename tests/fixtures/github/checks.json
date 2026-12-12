@@ -1,0 +1,21 @@
+[
+  {
+    "total_count": 1,
+    "check_runs": [
+      {
+        "id": 42,
+        "name": "checks",
+        "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "html_url": "https://example.invalid/checks/42",
+        "status": "completed",
+        "conclusion": "success",
+        "started_at": "2026-12-12T10:23:58Z",
+        "completed_at": "2026-12-12T10:24:16Z",
+        "output": {
+          "summary": null,
+          "text": null
+        }
+      }
+    ]
+  }
+]
