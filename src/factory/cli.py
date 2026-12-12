@@ -7,9 +7,11 @@ import sys
 from collections import Counter
 from pathlib import Path
 
+from .adapters.base import load_adapter, repository_adapter
 from .config import Config, load_config
 from .daemon import Daemon, roster, utc_now
 from .github import GitHubClient
+from .new_game import new_game
 from .policies import build_policies
 from .runners.agy import AgyRunner
 from .runners.base import cancel_workers
@@ -97,12 +99,20 @@ def run(args: argparse.Namespace, config: Config, store: Store, home: Path) -> N
         home=home,
         base=args.base,
         required_checks=args.required_check,
+        adapter=repository_adapter(repo),
     ).run()
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="factory")
     commands = parser.add_subparsers(dest="command", required=True)
+    create = commands.add_parser("new-game", help="scaffold a private game repository")
+    create.add_argument("name")
+    create.add_argument("--platform", required=True)
+    create.add_argument("--dry-run", action="store_true", help="write the local tree only")
+    create.add_argument(
+        "--output-dir", type=Path, default=Path.cwd(), help="existing parent directory"
+    )
     foreground = commands.add_parser(
         "run", help="coordinate one local game checkout in the foreground"
     )
@@ -127,6 +137,20 @@ def main(argv: list[str] | None = None) -> int:
         if args.command in {"pause", "resume", "stop"}:
             control(home, args.command)
             return 0
+        if args.command == "new-game":
+            adapter = load_adapter(args.platform)
+            target = new_game(
+                args.name,
+                adapter,
+                args.output_dir,
+                dry_run=args.dry_run,
+                config=None if args.dry_run else load_config(home / "config.yaml"),
+            )
+            print("Local preview" if args.dry_run else "Private repository created", target)
+            if args.dry_run:
+                print("The preview uses @game-owner in CODEOWNERS. No remote was created.")
+            print(adapter.setup_instructions(args.name))
+            return 0
         config = load_config(home / "config.yaml")
         with Store(home / "factory.db") as store:
             if args.command == "run":
@@ -139,6 +163,17 @@ def main(argv: list[str] | None = None) -> int:
         print("Another factory daemon is already running.", file=sys.stderr)
         return 1
     except (OSError, RuntimeError, ValueError, sqlite3.Error, subprocess.SubprocessError) as exc:
+        if args.command == "new-game":
+            if isinstance(exc, FileExistsError):
+                print("Destination already exists. Choose an unused game name.", file=sys.stderr)
+                return 1
+            print(
+                f"Game setup failed ({type(exc).__name__}). Check the platform, game name "
+                "and destination. For live creation inspect the private repo, branch "
+                "protection and labels before retrying.",
+                file=sys.stderr,
+            )
+            return 1
         print(
             f"factory {args.command} failed ({type(exc).__name__}). "
             "Check ~/.factory/config.yaml, controls and checkout.",

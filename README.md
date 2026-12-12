@@ -3,9 +3,38 @@
 A local coordinator for coding agents. The design uses GitHub issues as a queue
 and pull request checks to verify work. Platform-specific code lives in adapters.
 
-Milestone 7 connects the issue queue, quota sensors, policies, runners and
-PR checks in a foreground daemon. The platform template, reports and setup
-commands are later milestones in [CODEX_BUILD.md](CODEX_BUILD.md).
+Milestone 8 adds the first platform adapter, game template and `new-game`
+command. The coordinator discovers the adapter from a game's
+`.factory-platform` file. It runs local checks on the job checkout before
+pushing and includes the adapter's required checks in every merge decision.
+
+## Creating a game
+
+Preview the generated tree in an unused directory. The preview writes local
+files only. It works without a config, GitHub login, Studio or cloud key.
+
+```sh
+uv run factory new-game test-obby --platform roblox --dry-run --output-dir /tmp
+```
+
+For live creation, prepare `~/.factory/config.yaml`, Git identity, and an
+authenticated GitHub CLI with permission to create private repositories,
+push workflows and apply branch protection. Choose a parent outside this
+checkout and a fresh game name.
+
+```sh
+uv run factory new-game my-game --platform roblox --output-dir "$HOME/Github"
+```
+
+Live creation commits the template on `main`, pushes to a new private repo
+under the authenticated account, requires status checks and CODEOWNERS
+review, and bootstraps the queue labels. If GitHub refuses a step, inspect
+the local and remote state before retrying. No existing folder is replaced.
+Follow the [template setup guide](src/factory/adapters/roblox/template/README.md)
+to configure the isolated test environment before approving work.
+The coordinator's sample PR check builds a dry-run project with the template
+action and tests its cloud client against offline responses. Live engine
+testing runs only in the generated game's protected workflow.
 
 ## Operating the coordinator
 

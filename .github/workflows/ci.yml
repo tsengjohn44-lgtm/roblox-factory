@@ -23,3 +23,24 @@ jobs:
       - run: uv run --locked ruff format --check
       - run: uv run --locked ruff check
       - run: uv run --locked pytest
+
+  template-sample:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.12.19"
+          python-version: "3.12"
+      - run: uv run --locked factory new-game test-obby --platform roblox --dry-run
+      - uses: ./test-obby/.github/actions/checks
+      - name: Verify generated test inputs without live credentials
+        env:
+          FACTORY_SAMPLE_DIR: test-obby
+        run: |
+          test -s test-obby/test.rbxl
+          test -s test-obby/tests/engine/run.luau
+          uv run --locked pytest tests/unit/test_cloud_runner.py
