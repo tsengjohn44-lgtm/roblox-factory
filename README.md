@@ -3,8 +3,8 @@
 A local coordinator for coding agents. The design uses GitHub issues as a queue
 and pull request checks to verify work. Platform-specific code lives in adapters.
 
-Milestone 2 adds the shared records and protocols, configuration validation
-and SQLite storage. The daemon, CLI and platform template are planned in
+Milestone 3 adds quota sensors to the shared records, configuration and
+SQLite storage. The daemon, CLI and platform template are planned in
 [CODEX_BUILD.md](CODEX_BUILD.md).
 
 ## Development
@@ -54,3 +54,20 @@ the combined required checks for one PR run. A rerun needs a new ID.
 First-pass rates include pending PRs in the denominator. Usage is unknown
 when a reading is missing or a counter decreases. Record the monthly cost
 from `config.monthly_cost` for each UTC month to allocate it by attempt count.
+
+## Quota sensors
+
+Import the sensors from `factory.sensors` and pass each one a loaded `Config`.
+`read()` returns a `QuotaReading` with percentages **used**, or `None` when
+no usable window is available. Missing windows stay unknown.
+
+- `ClaudeStatuslineSensor` reads `~/.factory/quota/claude.json`. The file's
+  modification time is the observation time. After `stale_after_minutes`,
+  trust falls to 30% of its configured value. The cache writer is planned for M10.
+- `CodexSessionsSensor` compares event timestamps across JSONL files under
+  `~/.codex/sessions/`. Reuse the instance to skip unchanged files between polls.
+- `AgyUsageSensor` runs `agy usage` with a ten-second timeout. Set
+  `agy_model_group` to the group your models use (default `Gemini Models`).
+  It ignores expired windows. Cached figures can still look current until reset.
+
+See the [fixture notes](tests/fixtures/quota/README.md) for local verification gaps.

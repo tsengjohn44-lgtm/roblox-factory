@@ -1,0 +1,2 @@
+{"timestamp":"2026-01-05T12:01:00Z","type":"event_msg","payload":{"type":"token_count","rate_limits":null}}
+{"timestamp":"2026-01-05T12:02:00Z","type":"response_item","payload":{"type":"message","rate_limits":{"primary":{"used_percent":9}}}}
