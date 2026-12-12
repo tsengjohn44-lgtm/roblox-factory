@@ -35,14 +35,41 @@ class _Run:
         return Path(self.temp.name)
 
     def tmux(self, *args: str) -> int:
-        return subprocess.run(
-            ["tmux", "-L", self.directory.name, "-f", "/dev/null", *args],
-            env=_environment(),
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            timeout=10,
-        ).returncode
+        return _tmux(self.directory, *args)
+
+
+def _tmux(directory: Path, *args: str) -> int:
+    return subprocess.run(
+        ["tmux", "-L", directory.name, "-f", "/dev/null", *args],
+        env=_environment(),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        timeout=10,
+    ).returncode
+
+
+def cancel_workers(home: Path) -> None:
+    """Signal all factory supervisors, even if the daemon is blocked in gh or has died."""
+    pending = []
+    for marker in home.glob("factory-*/supervised"):
+        directory = marker.parent
+        if directory.is_symlink():
+            continue
+        try:
+            (directory / "cancel").touch()
+            pending.append(directory)
+        except FileNotFoundError:
+            continue  # The daemon already reaped this worker.
+    deadline = time.monotonic() + 3
+    for directory in pending:
+        while directory.exists() and not (directory / "result").exists():
+            if _tmux(directory, "has-session") != 0:
+                break
+            if time.monotonic() >= deadline:
+                _tmux(directory, "kill-session", "-t", "factory")
+                break
+            time.sleep(0.05)
 
 
 class TmuxRunner:
@@ -141,6 +168,7 @@ class TmuxRunner:
             )
             # Exclusive creation also prevents reusing an attempt ID or following a symlink.
             os.close(os.open(log, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+            (run.directory / "supervised").touch()
             code = run.tmux(
                 "new-session",
                 "-d",

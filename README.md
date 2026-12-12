@@ -3,10 +3,57 @@
 A local coordinator for coding agents. The design uses GitHub issues as a queue
 and pull request checks to verify work. Platform-specific code lives in adapters.
 
-Milestone 6 adds baseline policies and behavior specifications for the
-human-owned scheduler, estimator and fixer. The daemon, coordinator CLI
-and platform template are planned in
-[CODEX_BUILD.md](CODEX_BUILD.md).
+Milestone 7 connects the issue queue, quota sensors, policies, runners and
+PR checks in a foreground daemon. The platform template, reports and setup
+commands are later milestones in [CODEX_BUILD.md](CODEX_BUILD.md).
+
+## Operating the coordinator
+
+Run one daemon per factory home, for one trusted game repository at a time.
+Use an authenticated GitHub CLI and a local clone with a single GitHub.com
+`origin` for both fetch and push. Start with [config.example.yaml](config.example.yaml)
+as `~/.factory/config.yaml`, fill in the model names and check the provider
+commands and limit patterns. Create the [queue labels](#github-client) once.
+
+```sh
+uv run factory run --repo /path/to/game --base main --required-check checks
+# In another terminal, from the coordinator project
+uv run factory status
+uv run factory quota
+uv run factory pause
+uv run factory resume
+uv run factory stop
+```
+
+**Running the daemon enables pushes and automatic merges.** The checkout
+defaults to the current directory. Repeat `--required-check` for every required
+check name in the game repository. Without the flag, all observed check runs
+must pass. An empty set of runs always waits. Enable branch protection for
+required checks and approvals on GitHub. The daemon waits for unresolved
+change requests and leaves drafts alone. It does not require a separate
+approval when there are no objections and the repository permits merging.
+
+- Apply `agent-ready` and one `type:...` label to an open issue to approve it.
+  For a review task, identify the tracked target with `PR #42` or its GitHub
+  URL in the title or body. This lets the scheduler exclude the author.
+  Remove `agent-ready` to withdraw approval. A blocked issue gets one
+  explanation and `needs-jonathan`. Remove that label and restore
+  `agent-ready` to release the hold after resolving the problem.
+- `pause` sets `~/.factory/PAUSE`. Workers can finish while polling is paused.
+  `stop` also sets `STOP`, signals the factory workers directly and asks the
+  foreground process to exit. After a stop, use `resume` and start `run` again.
+- `status` and `quota` read the latest stored snapshot without launching CLIs.
+  Times are UTC. See `~/.factory/logs/daemon.jsonl` for decisions. On restart
+  the coordinator cancels detached work, requeues unfinished attempts and
+  reconciles labels with SQLite. It can retry a pending PR write at the
+  recorded commit without running the agent again.
+- If a five-hour gauge delta is unavailable, the coordinator estimates a
+  sample from the fraction of a five-hour window spent running. The baseline
+  ignores these samples. Unknown resets use the configured backoff followed
+  by one cheap probe.
+
+Run `uv run pytest tests/e2e/test_daemon.py` to exercise the full loop with
+two fake agents, real temporary Git repositories and a simulated GitHub.
 
 ## Development
 

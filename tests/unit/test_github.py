@@ -420,3 +420,41 @@ def test_failures_do_not_expose_input_or_cli_diagnostics(gh, client, bad):
         client.get_issue(1)
     assert "private-value" not in str(error.value)
     assert gh.call_count == 1
+
+
+def test_actions_failed_job_output_pinned_and_redacted(client, gh):
+    gh.side_effect = [response(recorded("checks"))]
+    check = client.list_checks(HEAD)[0]
+    assert not client.failed_steps(check)
+    check = check.model_copy(
+        update={"html_url": "https://github.com/example/game/actions/runs/12/job/42"}
+    )
+    gh.side_effect = [
+        subprocess.CompletedProcess(["gh"], 0, b"token=private-value\nfailed test", b""),
+        subprocess.TimeoutExpired(["gh"], 12),
+    ]
+    assert client.failed_steps(check) == "[REDACTED]\nfailed test"
+    assert gh.call_args.args[0] == [
+        "gh",
+        "run",
+        "view",
+        "--repo",
+        "github.com/example/game",
+        "--job",
+        "42",
+        "--log-failed",
+    ]
+    assert client.failed_steps(check) == ""
+    for url in (
+        "https://github.com/example/game/actions/runs/12/job/43",
+        "https://github.com/example/other/actions/runs/12/job/42",
+    ):
+        assert not client.failed_steps(check.model_copy(update={"html_url": url}))
+    assert gh.call_count == 3
+
+
+def test_daemon_can_pin_merge_base(client, gh, pull):
+    gh.side_effect = [response(pull)]
+    with pytest.raises(MergeBlocked):
+        client.merge_pull_request(4, expected_head=HEAD, expected_base="production")
+    assert gh.call_count == 1

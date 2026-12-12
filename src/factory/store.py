@@ -7,9 +7,18 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Self
 
-from .models import Attempt, BrainVersions, Job, JobState, JobType, QuotaReading
+from .models import (
+    AgentSpec,
+    AgentState,
+    Attempt,
+    BrainVersions,
+    Job,
+    JobState,
+    JobType,
+    QuotaReading,
+)
 
-_MIGRATIONS = ("001_schema.sql", "002_metrics.sql")
+_MIGRATIONS = ("001_schema.sql", "002_metrics.sql", "003_daemon.sql")
 
 
 def _stamp(value: datetime | None) -> str | None:
@@ -77,27 +86,35 @@ class Store:
 
     def save_job(self, job: Job) -> None:
         """Refresh the issue snapshot without replacing a referenced row."""
+        with self.db:
+            self._write_job(job)
+
+    def _write_job(self, job: Job) -> None:
         data = asdict(job)
         data.update(
             created_at=_stamp(job.created_at),
             merged_at=_stamp(job.merged_at),
             labels=json.dumps(sorted(job.labels)),
+            fix_logs=json.dumps(job.fix_logs),
         )
-        with self.db:
-            self.db.execute(
-                """
+        self.db.execute(
+            """
                 INSERT INTO jobs (game, issue, job_type, created_at, title, body, state,
-                                  labels, assigned_agent, pr_number, pr_author, merged_at)
+                                  labels, assigned_agent, pr_number, pr_author, merged_at,
+                                  head_sha, pending_sha, fix_logs, escalation_reason)
                 VALUES (:game, :issue, :job_type, :created_at, :title, :body, :state,
-                        :labels, :assigned_agent, :pr_number, :pr_author, :merged_at)
+                        :labels, :assigned_agent, :pr_number, :pr_author, :merged_at,
+                        :head_sha, :pending_sha, :fix_logs, :escalation_reason)
                 ON CONFLICT(game, issue) DO UPDATE SET
                     job_type=excluded.job_type, title=excluded.title, body=excluded.body,
                     state=excluded.state, labels=excluded.labels,
                     assigned_agent=excluded.assigned_agent, pr_number=excluded.pr_number,
-                    pr_author=excluded.pr_author, merged_at=excluded.merged_at
+                    pr_author=excluded.pr_author, merged_at=excluded.merged_at,
+                    head_sha=excluded.head_sha, pending_sha=excluded.pending_sha,
+                    fix_logs=excluded.fix_logs, escalation_reason=excluded.escalation_reason
             """,
-                data,
-            )
+            data,
+        )
 
     def get_job(self, game: str, issue: int) -> Job | None:
         row = self.db.execute(
@@ -105,20 +122,68 @@ class Store:
         ).fetchone()
         if row is None:
             return None
+        return self._job(row)
+
+    @staticmethod
+    def _job(row: sqlite3.Row) -> Job:
         data = _dates(row, "created_at", "merged_at")
         data.update(
             labels=frozenset(json.loads(row["labels"])),
+            fix_logs=tuple(json.loads(row["fix_logs"])),
             state=JobState(row["state"]),
             job_type=JobType(row["job_type"]),
         )
         return Job(**data)
 
-    def save_attempt(self, attempt: Attempt) -> None:
+    def jobs(self, game: str | None = None) -> list[Job]:
+        rows = self.db.execute(
+            "SELECT * FROM jobs WHERE ? IS NULL OR game=? ORDER BY created_at, issue", (game, game)
+        )
+        return [self._job(row) for row in rows]
+
+    def unfinished(self) -> list[Attempt]:
+        ids = self.db.execute("SELECT id FROM attempts WHERE ended_at IS NULL")
+        return [self.get_attempt(row["id"]) for row in ids]
+
+    def agent_state(self, spec: AgentSpec, *, idle: bool) -> AgentState:
+        limit = self.db.execute("SELECT * FROM agent_limits WHERE agent=?", (spec.name,)).fetchone()
+        return AgentState(
+            spec,
+            idle,
+            self.latest_reading(spec.name),
+            datetime.fromisoformat(limit["limited_until"]) if limit else None,
+            bool(limit and limit["probe_required"]),
+        )
+
+    def save_attempt(
+        self,
+        attempt: Attempt,
+        *,
+        job: Job | None = None,
+        limited_until: datetime | None = None,
+        probe_required: bool = False,
+    ) -> None:
         """Start or finish an execution. Preserve its original assignment and policy versions."""
         data = asdict(attempt)
         brain = data.pop("brain")
         data.update(started_at=_stamp(attempt.started_at), ended_at=_stamp(attempt.ended_at))
         with self.db:
+            if job is not None:
+                if (job.game, job.issue) != (attempt.game, attempt.issue):
+                    raise ValueError("mismatched job and attempt")
+                self._write_job(job)
+            if limited_until is not None:
+                self.db.execute(
+                    "INSERT OR REPLACE INTO agent_limits VALUES (?,?,?)",
+                    (attempt.agent, _stamp(limited_until), probe_required),
+                )
+            elif attempt.outcome == "success" and attempt.model_tier == "cheap":
+                # Keep the boundary so a pre-backoff gauge cannot block future work.
+                self.db.execute(
+                    """UPDATE agent_limits SET probe_required=0
+                       WHERE agent=? AND limited_until<=?""",
+                    (attempt.agent, data["started_at"]),
+                )
             self.db.execute(
                 """
                 INSERT INTO brain_versions(scheduler, estimator, fixer)
