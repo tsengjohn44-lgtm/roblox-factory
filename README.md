@@ -3,14 +3,14 @@
 A local coordinator for coding agents. The design uses GitHub issues as a queue
 and pull request checks to verify work. Platform-specific code lives in adapters.
 
-Milestone 3 adds quota sensors to the shared records, configuration and
-SQLite storage. The daemon, CLI and platform template are planned in
+Milestone 4 adds agent runners and per-job Git worktrees. The GitHub client,
+daemon, CLI and platform template are planned in
 [CODEX_BUILD.md](CODEX_BUILD.md).
 
 ## Development
 
-Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and use
-Python 3.12 or newer. From the repository root, run
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/), Git and
+tmux. Use Python 3.12 or newer. From the repository root, run
 
 ```sh
 uv sync --locked
@@ -45,8 +45,9 @@ PY
 
 By default, `load_config()` reads `~/.factory/config.yaml` and `Store()` opens
 `~/.factory/factory.db`. The example uses a 30-minute freshness window and
-three $20 monthly subscriptions. Model names and example limit patterns need
-verification before the runner milestone.
+three $20 monthly subscriptions. Before running a provider, replace its
+`<model>` placeholders and verify its limit patterns. Older configurations
+need the standalone `{model}` argument shown in the example commands.
 
 The store expects timezone-aware timestamps and normalizes them to UTC.
 Use one stable game identifier per repository. Each check record represents
@@ -71,3 +72,31 @@ no usable window is available. Missing windows stay unknown.
   It ignores expired windows. Cached figures can still look current until reset.
 
 See the [fixture notes](tests/fixtures/quota/README.md) for local verification gaps.
+
+## Agent runners
+
+Run `uv run pytest tests/e2e/test_runner.py` to exercise the runners with
+`FakeAgent`, temporary repositories and real detached tmux sessions. No
+provider login or network access is needed for this test.
+
+Construct `ClaudeRunner`, `CodexRunner` or `AgyRunner` from its module under
+`factory.runners` with a loaded config and the game repository path.
+
+1. `launch(assignment, attempt)` creates or resumes `agent/<issue>-<slug>`
+   under `~/.codex/worktrees/` and returns the path. It renders a template
+   from [prompts](prompts) with the game's rules and issue text. Pass
+   `failure_log` or `review_comments` to render a fix prompt. Use
+   `start(assignment, attempt, worktree, prompt)` for an already prepared job.
+2. Each attempt gets a named window on a dedicated tmux server. The worker
+   enforces `timeout_minutes` independently of polling. Both output streams
+   go to `~/.factory/logs/attempts/<id>.log` with credential redaction.
+   Use a unique attempt ID for every run.
+3. `poll(attempt.id)` returns `None` while running, then returns the finished
+   attempt once. `stop(attempt.id)` cancels that attempt. Poll to collect it.
+4. Keep the worktree for follow-up edits or use
+   `factory.worktrees.remove_worktree(repo, job, path)` on a clean checkout.
+   The local branch remains available for the GitHub integration.
+
+The example commands use subscription logins and each CLI's own permission
+controls. The runner checks the worktree and launch directory. A Git worktree
+alone does not sandbox the process. Use trusted repositories and configuration.
