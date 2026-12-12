@@ -1,0 +1,152 @@
+"""Immutable records shared by the coordinator, policies and storage."""
+
+from dataclasses import dataclass
+from datetime import datetime
+from enum import StrEnum
+from typing import Literal
+
+type Tier = Literal["cheap", "standard", "strong"]
+type Implementation = Literal["baseline", "human"]
+type Outcome = Literal["success", "failure", "limit", "timeout", "cancelled"]
+
+
+class JobType(StrEnum):
+    PLAN = "plan"
+    FEATURE = "feature"
+    FIX = "fix"
+    REVIEW = "review"
+    POLISH = "polish"
+    TEST = "test"
+
+
+class JobState(StrEnum):
+    QUEUED = "queued"
+    ASSIGNED = "assigned"
+    RUNNING = "running"
+    PR_OPEN = "pr_open"
+    CHECKING = "checking"
+    REVIEWING = "reviewing"
+    MERGED = "merged"
+    REQUEUED = "requeued"
+    FIXING = "fixing"
+    ESCALATED = "escalated"
+
+
+@dataclass(frozen=True)
+class Job:
+    """Issue numbers are local to a game repository."""
+
+    game: str
+    issue: int
+    job_type: JobType
+    created_at: datetime
+    title: str = ""
+    body: str = ""
+    state: JobState = JobState.QUEUED
+    labels: frozenset[str] = frozenset()
+    assigned_agent: str | None = None
+    pr_number: int | None = None
+    pr_author: str | None = None
+    merged_at: datetime | None = None
+
+
+@dataclass(frozen=True)
+class BrainVersions:
+    scheduler: Implementation = "baseline"
+    estimator: Implementation = "baseline"
+    fixer: Implementation = "baseline"
+
+
+@dataclass(frozen=True)
+class Attempt:
+    """One execution, with a stable ID across start and completion events."""
+
+    id: str
+    game: str
+    issue: int
+    agent: str
+    model_tier: Tier
+    job_type: JobType
+    started_at: datetime
+    brain: BrainVersions
+    quota_before: float | None = None  # Five-hour usage percentages, not remaining.
+    quota_after: float | None = None
+    ended_at: datetime | None = None
+    outcome: Outcome | None = None
+
+
+@dataclass(frozen=True)
+class AgentSpec:
+    name: str
+    cmd: tuple[str, ...]
+    tiers: dict[Tier, str]
+    limit_patterns: tuple[str, ...]
+    monthly_cost: float
+
+
+@dataclass(frozen=True)
+class QuotaReading:
+    agent: str
+    used_pct_5h: float | None
+    used_pct_week: float | None
+    resets_at_5h: datetime | None
+    resets_at_week: datetime | None
+    observed_at: datetime
+    source: str
+    trust: float
+
+    def __post_init__(self) -> None:
+        for pct in (self.used_pct_5h, self.used_pct_week):
+            if pct is not None and not 0 <= pct <= 100:
+                raise ValueError("quota usage must be a percentage")
+        if not 0 <= self.trust <= 1:
+            raise ValueError("trust must be between zero and one")
+
+
+@dataclass(frozen=True)
+class CostSample:
+    agent: str
+    job_type: JobType
+    cost_pct: float
+    observed_at: datetime
+    source: Literal["gauge", "duration"]
+
+
+@dataclass(frozen=True)
+class AgentState:
+    spec: AgentSpec
+    idle: bool
+    reading: QuotaReading | None
+    limited_until: datetime | None = None
+
+
+@dataclass(frozen=True)
+class Assignment:
+    job: Job
+    agent: str
+    model_tier: Tier
+
+
+@dataclass(frozen=True)
+class CheckResult:
+    name: str
+    passed: bool
+    details: str = ""
+
+
+@dataclass(frozen=True)
+class FixEvent:
+    job: Job
+    author: str
+    trigger: Literal["check_failed", "changes_requested", "limit"]
+    changed_paths: tuple[str, ...]
+    completed_fixes: int
+    logs: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class FixDecision:
+    action: Literal["retry", "requeue", "escalate"]
+    reason: str
+    agent: str | None = None
+    context: tuple[str, ...] = ()
