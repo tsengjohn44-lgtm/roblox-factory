@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from factory.config import load_config
-from factory.models import Assignment, Attempt, Job, JobType
+from factory.models import AgentState, Assignment, Attempt, Job, JobType
 
 
 @pytest.fixture
@@ -35,8 +35,13 @@ def game(tmp_path, git, monkeypatch):
 
 
 @pytest.fixture
-def runner_config():
+def factory_config():
     return load_config(Path(__file__).parents[1] / "config.example.yaml")
+
+
+@pytest.fixture
+def runner_config(factory_config):
+    return factory_config
 
 
 @pytest.fixture
@@ -49,5 +54,28 @@ def task(runner_config):
             f"try-{issue}", job.game, issue, agent, "standard", kind, now, brain=runner_config.brain
         )
         return assignment, attempt
+
+    return make
+
+
+@pytest.fixture
+def now():
+    return datetime(2026, 1, 5, 12, tzinfo=UTC)
+
+
+@pytest.fixture
+def agent(factory_config):
+    def make(name, *, idle=True, reading=None, limited_until=None, probe_required=False):
+        return AgentState(
+            factory_config.agent_spec(name), idle, reading, limited_until, probe_required
+        )
+
+    return make
+
+
+@pytest.fixture
+def job(now):
+    def make(kind=JobType.FEATURE, issue=1, *, created_at=now, **kwargs):
+        return Job("game", issue, kind, created_at, **kwargs)
 
     return make

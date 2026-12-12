@@ -20,18 +20,31 @@ from .models import (
 
 
 class Estimator(Protocol):
-    """Keep per-agent usage history and estimate the cost of future work."""
+    """Estimate quota and costs in percentage points for one coordinator.
+
+    Callers reuse the instance across polls and pass timezone-aware times.
+    An estimator can keep observation history, but never reads the sensors itself.
+    """
 
     def observe(self, sample: CostSample) -> None:
-        """Incorporate a finished attempt's measured or duration-based cost."""
+        """Receive one measured or duration-based cost per finished attempt.
+
+        Learning implementations keep independent histories for each agent
+        and job type. A fixed-cost implementation may ignore the sample.
+        """
         ...
 
     def remaining(self, agent: AgentState, now: datetime) -> float:
-        """Return remaining five-hour quota in percentage points at the supplied time."""
+        """Return five-hour quota remaining at now, between 0 and 100.
+
+        Use the supplied snapshot, including its optional reading. An active
+        limited_until deadline overrides every gauge and estimate. Repeated
+        queries must not charge a completed job more than once.
+        """
         ...
 
     def cost(self, agent: str, job_type: JobType) -> float:
-        """Predict usage in percentage points for this agent and job type."""
+        """Predict the nonnegative five-hour cost of one attempt of this job type."""
         ...
 
 
@@ -46,7 +59,13 @@ class Scheduler(Protocol):
         now: datetime,
         capacity: int,
     ) -> list[Assignment]:
-        """Select up to capacity jobs, at most one per idle agent. Empty means wait."""
+        """Assign queued or requeued jobs using the configured agents and model tiers.
+
+        capacity is the number of free slots for this poll. Return at most
+        one assignment per issue and per idle agent. Exclude the PR author
+        from reviews. An agent awaiting a probe can only take a cheap job
+        after its backoff expires. An empty list means wait.
+        """
         ...
 
 
@@ -54,7 +73,13 @@ class Fixer(Protocol):
     """Decide what happens after a check failure, review request or quota limit."""
 
     def decide(self, event: FixEvent, agents: Sequence[AgentState]) -> FixDecision:
-        """Return a retry with context, a requeue or an escalation without side effects."""
+        """Return one decision for the event and current agent roster.
+
+        Retry decisions include the agent and ordered failure or review
+        context. Quota interruptions requeue without spending an attempt.
+        A change under .github/ always escalates. The caller applies the
+        decision, including any labels and comments, exactly once.
+        """
         ...
 
 
