@@ -3,7 +3,15 @@ from dataclasses import replace
 
 import pytest
 
-from factory.worktrees import branch_name, prepare_worktree, remove_worktree, validate_worktree
+from factory.worktrees import (
+    branch_name,
+    checkout,
+    completed_head,
+    github_origin,
+    prepare_worktree,
+    remove_worktree,
+    validate_worktree,
+)
 
 
 @pytest.mark.parametrize(
@@ -74,3 +82,33 @@ def test_refuse_symlink_or_unrelated_files_at_target(game, tmp_path, task):
     with pytest.raises(ValueError):
         prepare_worktree(game, job)
     assert marker.read_text() == "preserve me"
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "git@github.com:owner/game.git",
+        "https://github.com/owner/game",
+        "ssh://git@github.com/owner/game.git",
+    ],
+)
+def test_infer_github_repo_and_reject_mismatched_push(game, git, url):
+    git(game, "remote", "add", "origin", url)
+    assert github_origin(game) == "owner/game"
+    git(game, "remote", "set-url", "--push", "origin", "https://github.com/owner/wrong.git")
+    with pytest.raises(ValueError):
+        github_origin(game)
+
+
+def test_check_commits_before_any_push(game, git, local_origin, job):
+    issue = replace(job(), game="example/game")
+    path, before = checkout(game, issue, "main")
+    with pytest.raises(ValueError):
+        completed_head(game, issue, path, before, "main")
+    (path / ".github").mkdir()
+    (path / ".github/config.yml").write_text("no")
+    git(path, "add", ".github")
+    git(path, "commit", "-m", "Protected")
+    with pytest.raises(ValueError):
+        completed_head(game, issue, path, before, "main")
+    assert not git(local_origin, "branch", "--list", "agent/*")

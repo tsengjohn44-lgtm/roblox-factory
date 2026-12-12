@@ -343,6 +343,34 @@ class GitHubClient:
             raise GitHubError("incomplete or inconsistent check runs")
         return runs
 
+    def failed_steps(self, run: CheckRun) -> str:
+        """Actions often returns empty check output. Fetch only this repo's exact job."""
+        pattern = rf"https://github\.com/{re.escape(self.repo)}/actions/runs/[0-9]+/job/{run.id}"
+        if not re.fullmatch(pattern, run.html_url, re.IGNORECASE):
+            return ""
+        try:
+            result = subprocess.run(
+                [
+                    "gh",
+                    "run",
+                    "view",
+                    "--repo",
+                    f"github.com/{self.repo}",
+                    "--job",
+                    str(run.id),
+                    "--log-failed",
+                ],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                timeout=self.timeout,
+                env={**os.environ, "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1"},
+            )
+        except (subprocess.TimeoutExpired, OSError):
+            return ""
+        if result.returncode:
+            return ""
+        return redact(result.stdout.decode("utf-8", errors="replace"))[-12000:]
+
     def list_reviews(self, number: int) -> list[Review]:
         return self._list(f"pulls/{_number(number)}/reviews", Review)
 
@@ -360,13 +388,9 @@ class GitHubClient:
         data = {"commit_id": _sha(head_sha), "event": event, "body": redact(body)}
         return self._request("POST", f"pulls/{_number(number)}/reviews", Review, data=data)
 
-    def merge_pull_request(self, number: int, *, expected_head: str) -> str:
-        """Merge a caller-approved revision only after checking both sides of every rename."""
-        _sha(expected_head)
-        pr = self.get_pull_request(number)
-        if pr.state != "open" or pr.draft or pr.head_sha != expected_head:
-            raise MergeBlocked("pull request is not open at the expected revision")
-        files = self.list_files(number)
+    def verified_files(self, pr: PullRequest) -> list[ChangedFile]:
+        """Require a complete path list and check both sides of every rename."""
+        files = self.list_files(pr.number)
         if (
             not files
             or len(files) != pr.changed_files
@@ -376,6 +400,19 @@ class GitHubClient:
         for file in files:
             if file.touches_github or (file.status == "renamed" and not file.previous_filename):
                 raise MergeBlocked("protected or unverified pull request path")
+        return files
+
+    def merge_pull_request(
+        self, number: int, *, expected_head: str, expected_base: str | None = None
+    ) -> str:
+        """Merge a caller-approved revision only after checking both sides of every rename."""
+        _sha(expected_head)
+        pr = self.get_pull_request(number)
+        if pr.state != "open" or pr.draft or pr.head_sha != expected_head:
+            raise MergeBlocked("pull request is not open at the expected revision")
+        if expected_base is not None and pr.base != expected_base:
+            raise MergeBlocked("pull request retargeted")
+        self.verified_files(pr)
         current = self.get_pull_request(number)
         if (
             current.draft

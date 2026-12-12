@@ -72,14 +72,26 @@ def test_rollback_orphan_and_invalid_time(db):
         db.save_attempt(replace(ATTEMPT, ended_at=NOW - timedelta(seconds=1), outcome="failure"))
 
 
-def test_upgrade_and_newer_database(tmp_path, monkeypatch):
+@pytest.mark.parametrize("version", [1, 2])
+def test_upgrade_and_newer_database(tmp_path, monkeypatch, version):
     path = tmp_path / "db"
     with monkeypatch.context() as m:
-        m.setattr(store, "_MIGRATIONS", store._MIGRATIONS[:1])
+        m.setattr(store, "_MIGRATIONS", store._MIGRATIONS[:version])
         with Store(path) as db:
-            db.save_job(JOB)
+            # Seed the historical row shape independently of the current writer.
+            with db.db:
+                db.db.execute(
+                    """INSERT INTO jobs
+                       (game, issue, job_type, created_at, title, body, state, labels)
+                       VALUES ('game-a', 1, 'plan', ?, 'Example', 'Body', 'queued', '["must-fix"]')
+                    """,
+                    (NOW.isoformat(),),
+                )
     with Store(path) as db:
         assert db.get_job(JOB.game, 1) == JOB
+        updated = replace(JOB, head_sha="a" * 40, pending_sha="b" * 40, fix_logs=("failure",))
+        db.save_job(updated)
+        assert db.get_job(JOB.game, 1) == updated
         assert db.db.execute("SELECT count(*) FROM usage_per_task").fetchone()[0] == 0
         db.db.execute("PRAGMA user_version = 999")
     with pytest.raises(RuntimeError, match="newer"):

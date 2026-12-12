@@ -46,6 +46,8 @@ def _run(script: dict, prompt: str) -> int:
     time.sleep(script["delay"])
     if script["commit"] and script["exit_code"] == 0:
         name = f"fake-job-{script['issue']}.txt"
+        if Path(name).exists():
+            name = f"fake-job-{script['issue']}-fix.txt"
         with Path(name).open("x", encoding="utf-8") as marker:
             marker.write(prompt)
         git = [

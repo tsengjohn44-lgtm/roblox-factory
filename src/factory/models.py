@@ -48,6 +48,10 @@ class Job:
     pr_number: int | None = None
     pr_author: str | None = None
     merged_at: datetime | None = None
+    head_sha: str | None = None
+    pending_sha: str | None = None
+    fix_logs: tuple[str, ...] = ()  # One trigger per completed automatic fix.
+    escalation_reason: str | None = None
 
 
 @dataclass(frozen=True)
