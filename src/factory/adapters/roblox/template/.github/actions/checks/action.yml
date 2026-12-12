@@ -1,0 +1,16 @@
+name: Check and build a test place
+description: Install the pinned toolchain and run offline project checks
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        set -euo pipefail
+        cd "$GITHUB_ACTION_PATH/../../.."
+        archive="$RUNNER_TEMP/rokit.zip"
+        curl -fsSL --retry 3 -o "$archive" https://github.com/rojo-rbx/rokit/releases/download/v1.2.0/rokit-1.2.0-linux-x86_64.zip
+        echo "951a7f3ec3d2a5e021fd1867d32f69f010ee4c2927f644b759578afc59c65fc0  $archive" | sha256sum -c -
+        unzip -q "$archive" -d "$RUNNER_TEMP/tools"
+        export PATH="$RUNNER_TEMP/tools:$HOME/.rokit/bin:$PATH"
+        rokit install --no-trust-check
+        python3 -I scripts/check.py

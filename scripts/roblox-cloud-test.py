@@ -1,0 +1,1 @@
+../src/factory/adapters/roblox/template/scripts/roblox-cloud-test.py

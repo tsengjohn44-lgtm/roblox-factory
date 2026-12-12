@@ -256,6 +256,34 @@ class GitHubClient:
     def list_labels(self) -> list[Label]:
         return self._list("labels", Label)
 
+    def protect_main(self, checks: list[str]) -> None:
+        """Require the template checks and code-owner approval even for administrators."""
+        if not checks or not all(name.strip() for name in checks):
+            raise ValueError("missing required checks")
+        data = {
+            "required_status_checks": {"strict": True, "contexts": checks},
+            "enforce_admins": True,
+            "required_pull_request_reviews": {
+                "dismiss_stale_reviews": True,
+                "require_code_owner_reviews": True,
+                "required_approving_review_count": 0,
+            },
+            "restrictions": None,
+            "allow_force_pushes": False,
+            "allow_deletions": False,
+        }
+        applied = self._request("PUT", "branches/main/protection", dict, data=data)
+        status = applied.get("required_status_checks") or {}
+        reviews = applied.get("required_pull_request_reviews") or {}
+        admins = applied.get("enforce_admins") or {}
+        if (
+            not status.get("strict")
+            or not set(checks).issubset(status.get("contexts", []))
+            or not reviews.get("require_code_owner_reviews")
+            or not admins.get("enabled")
+        ):
+            raise GitHubError("could not confirm branch protection")
+
     def bootstrap_labels(self, config: Config) -> list[str]:
         """Create missing names only. Preserve existing colors, descriptions and human labels."""
         existing = {label.name.casefold() for label in self.list_labels()}

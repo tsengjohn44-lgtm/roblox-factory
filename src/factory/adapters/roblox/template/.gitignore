@@ -1,0 +1,11 @@
+/build/
+/sourcemap.json
+*.rbxl
+*.rbxlx
+*.rbxm
+*.rbxmx
+*.lock
+.env
+.env.*
+__pycache__/
+.DS_Store

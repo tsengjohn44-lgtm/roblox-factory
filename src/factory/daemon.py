@@ -12,7 +12,7 @@ from uuid import uuid4
 
 from .config import Config
 from .github import GitHubClient, GitHubError, Issue, MergeBlocked
-from .interfaces import AgentRunner, QuotaSensor
+from .interfaces import AgentRunner, PlatformAdapter, QuotaSensor
 from .models import AgentState, Assignment, Attempt, CostSample, FixEvent, Job, JobState, JobType
 from .policies import build_policies
 from .pulls import inspect_pull
@@ -84,6 +84,7 @@ class Daemon:
         home: Path | None = None,
         base: str = "main",
         required_checks: Sequence[str] = (),
+        adapter: PlatformAdapter | None = None,
         clock: Callable[[], datetime] = utc_now,
     ):
         self.config = config
@@ -94,7 +95,10 @@ class Daemon:
         self.sensors = sensors
         self.policies = build_policies(config)
         self.home = home or Path.home() / ".factory"
-        self.required = frozenset(required_checks)
+        self.adapter = adapter
+        self.required = frozenset(required_checks).union(
+            adapter.required_ci_checks() if adapter else ()
+        )
         self.clock = clock
         self.active: dict[int, Running] = {}
         self.started = False
@@ -394,10 +398,22 @@ class Daemon:
                 sha = completed_head(
                     self.queue.repo, job, running.path, running.before, self.queue.base
                 )
+                if self.adapter:
+                    results = self.adapter.local_checks(running.path)
+                    for check in results:
+                        self.log("local_check", job.issue, name=check.name, passed=check.passed)
+                    if not results or any(not check.passed for check in results):
+                        failed = ", ".join(check.name for check in results if not check.passed)
+                        reason = f"Local verification failed ({failed or 'no results'})."
+                    elif sha != completed_head(
+                        self.queue.repo, job, running.path, running.before, self.queue.base
+                    ):
+                        reason = "The branch changed during local verification."
                 logs = job.fix_logs
                 if running.retry:
                     logs = (*logs, running.retry.event.logs[-1])
-                job = replace(job, pending_sha=sha, fix_logs=logs, state=JobState.PR_OPEN)
+                if not reason:
+                    job = replace(job, pending_sha=sha, fix_logs=logs, state=JobState.PR_OPEN)
             except _LOCAL_ERRORS:
                 reason = "Expected a new clean commit without protected .github changes."
         elif result.outcome in {"limit", "cancelled"}:
