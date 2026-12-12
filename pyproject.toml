@@ -1,0 +1,37 @@
+[project]
+name = "roblox-factory"
+version = "0.1.0"
+description = "Platform-independent coordinator for coding agents and GitHub checks"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = []
+
+[build-system]
+requires = ["uv_build>=0.12.0,<0.13"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "factory"
+
+[dependency-groups]
+dev = [
+    "pytest>=9,<10",
+    "ruff>=0.17,<0.18",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = '--strict-markers -m "not human"'
+markers = [
+    "human: behavior reserved for the human-owned decision modules",
+]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+
+[tool.ruff.format]
+exclude = ["CODEX_BUILD.md"]
