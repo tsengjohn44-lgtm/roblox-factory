@@ -21,18 +21,18 @@ agy_model_group: "Gemini Models"
 # VERIFY: Replace the example quota patterns with observed CLI messages.
 agents:
   claude:
-    cmd: ["claude", "-p", "{prompt}"]
+    cmd: ["claude", "-p", "--permission-mode", "acceptEdits", "--model", "{model}", "{prompt}"]
     tiers: {strong: "<model>", standard: "<model>", cheap: "<model>"}
     monthly_cost: 20
     limit_patterns: ['(?i)usage limit reached']
   codex:
-    cmd: ["codex", "exec", "{prompt}"]
+    cmd: ["codex", "exec", "--sandbox", "workspace-write", "--model", "{model}", "{prompt}"]
     tiers: {strong: "<model>", standard: "<model>", cheap: "<model>"}
     monthly_cost: 20
     limit_patterns: ['(?i)usage limit reached']
   agy:
-    # VERIFY: Check non-interactive invocation against installed agy --help.
-    cmd: ["agy", "-p", "{prompt}"]
+    # VERIFY: Check --sandbox, --model and -p against installed agy --help.
+    cmd: ["agy", "--sandbox", "--model", "{model}", "-p", "{prompt}"]
     tiers: {strong: "<model>", standard: "<model>", cheap: "<model>"}
     monthly_cost: 20
     limit_patterns: ['(?i)quota exceeded']

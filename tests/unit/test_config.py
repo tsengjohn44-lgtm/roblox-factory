@@ -21,7 +21,15 @@ def test_example():
     assert config.monthly_cost == 60
     assert config.routing[JobType.REVIEW].agents == ["codex", "claude"]
     assert config.routing[JobType.FIX].tier == "cheap"
-    assert config.agent_spec("codex").cmd == ("codex", "exec", "{prompt}")
+    assert config.agent_spec("codex").cmd == (
+        "codex",
+        "exec",
+        "--sandbox",
+        "workspace-write",
+        "--model",
+        "{model}",
+        "{prompt}",
+    )
     assert config.sensor_trust.claude_statusline == 0.9
 
 
