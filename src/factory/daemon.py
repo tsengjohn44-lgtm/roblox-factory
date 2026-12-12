@@ -160,6 +160,14 @@ class Daemon:
         except GitHubError:
             issues = []
             self.log("queue_unavailable")
+        try:
+            playtests = self.github.list_issues(label="escaped", state="all")
+            self.store.save_escaped_issues(
+                self.github.repo,
+                {i.number: i.created_at for i in playtests if "punch" in i.label_names},
+            )
+        except GitHubError:
+            self.log("playtests_unavailable")
         for sensor in self.sensors:
             if reading := sensor.read():
                 self.store.save_reading(reading)

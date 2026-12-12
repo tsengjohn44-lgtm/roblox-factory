@@ -61,6 +61,7 @@ class Issue(_Record):
 
 class PullRequest(_Record):
     number: PositiveInt
+    created_at: AwareDatetime | None = None
     title: Text
     body: Text | None
     state: State

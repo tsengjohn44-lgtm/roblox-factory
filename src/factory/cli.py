@@ -1,6 +1,7 @@
 """Operator commands for one foreground coordinator per factory home."""
 
 import argparse
+import re
 import sqlite3
 import subprocess
 import sys
@@ -11,6 +12,7 @@ from .adapters.base import load_adapter, repository_adapter
 from .config import Config, load_config
 from .daemon import Daemon, roster, utc_now
 from .github import GitHubClient
+from .metrics import Week, render_report
 from .new_game import new_game
 from .policies import build_policies
 from .runners.agy import AgyRunner
@@ -19,6 +21,7 @@ from .runners.claude import ClaudeRunner
 from .runners.codex import CodexRunner
 from .sensors import AgyUsageSensor, ClaudeStatuslineSensor, CodexSessionsSensor
 from .store import Store
+from .weekly import ReportError, weekly_pr
 from .worktrees import github_origin
 
 
@@ -103,9 +106,51 @@ def run(args: argparse.Namespace, config: Config, store: Store, home: Path) -> N
     ).run()
 
 
+def _metrics(args: argparse.Namespace, store: Store) -> None:
+    now = utc_now()
+    if args.command == "report":
+        week = Week.containing(now) if args.week else None
+        markdown = render_report(store, week=week)
+        print(markdown, end="")
+        if week:
+            target, url = weekly_pr(Path.cwd(), week, markdown)
+            print(f"\nWrote {target}")
+            print(url or "This report is already on main.")
+        return
+
+    game = args.game
+    if not re.fullmatch(r"(?:[\w-]+/)?[\w.-]+", game, re.ASCII) or game.split("/")[-1] in {
+        ".",
+        "..",
+    }:
+        raise ReportError(
+            "Use the game identifier recorded by the coordinator, such as owner/game."
+        )
+    if args.command == "log-time":
+        if not 0 < args.minutes < 2**63:
+            raise ReportError("Enter a positive whole number of minutes.")
+        store.log_time(game, args.minutes, now, " ".join(args.note))
+        print(f"Recorded {args.minutes} minutes.")
+    else:
+        recorded = store.mark_published(game, now)
+        print(f"Publication recorded locally at {recorded.isoformat()}.")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="factory")
     commands = parser.add_subparsers(dest="command", required=True)
+    report = commands.add_parser("report", help="print factory metrics from SQLite")
+    report.add_argument(
+        "--week",
+        action="store_true",
+        help="write the current UTC ISO week and open or update its report PR",
+    )
+    log_time = commands.add_parser("log-time", help="record hands-on time for a game")
+    log_time.add_argument("game")
+    log_time.add_argument("minutes", type=int)
+    log_time.add_argument("note", nargs="*")
+    published = commands.add_parser("mark-published", help="record the publication time locally")
+    published.add_argument("game")
     create = commands.add_parser("new-game", help="scaffold a private game repository")
     create.add_argument("name")
     create.add_argument("--platform", required=True)
@@ -137,6 +182,10 @@ def main(argv: list[str] | None = None) -> int:
         if args.command in {"pause", "resume", "stop"}:
             control(home, args.command)
             return 0
+        if args.command in {"report", "log-time", "mark-published"}:
+            with Store(home / "factory.db") as store:
+                _metrics(args, store)
+            return 0
         if args.command == "new-game":
             adapter = load_adapter(args.platform)
             target = new_game(
@@ -159,10 +208,21 @@ def main(argv: list[str] | None = None) -> int:
                 display(config, store, home, status=args.command == "status")
     except KeyboardInterrupt:
         return 130
+    except ReportError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
     except BlockingIOError:
         print("Another factory daemon is already running.", file=sys.stderr)
         return 1
     except (OSError, RuntimeError, ValueError, sqlite3.Error, subprocess.SubprocessError) as exc:
+        if args.command in {"report", "log-time", "mark-published"}:
+            hint = (
+                "Check the coordinator checkout, Git identity and GitHub access."
+                if (args.command == "report" and args.week)
+                else "Check the local factory database."
+            )
+            print(f"factory {args.command} failed ({type(exc).__name__}). {hint}", file=sys.stderr)
+            return 1
         if args.command == "new-game":
             if isinstance(exc, FileExistsError):
                 print("Destination already exists. Choose an unused game name.", file=sys.stderr)

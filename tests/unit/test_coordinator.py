@@ -270,3 +270,37 @@ def test_backoff_releases_stale_exhausted_gauge_for_one_probe(daemon, remote, no
     fresh = replace(raw, observed_at=deadline + timedelta(minutes=1))
     store.save_reading(fresh)
     assert codex(fresh.observed_at).reading.used_pct_5h == 100
+
+
+def test_playtest_snapshot_includes_closed_issues_without_approval(daemon, remote, monkeypatch):
+    issue = remote.get_issue(7)
+    merged = replace(
+        mirror(remote.repo, issue, None),
+        issue=42,
+        state=JobState.MERGED,
+        labels=frozenset(),
+        merged_at=issue.created_at - timedelta(hours=1),
+    )
+    daemon.store.save_job(merged)
+    remote.remove_label(7, "agent-ready")
+    remote.add_labels(7, "punch", "escaped")
+    remote.issues[7] = remote.get_issue(7).model_copy(update={"state": "closed"})
+    remote.issues[8] = remote.get_issue(7).model_copy(update={"state": "open", "number": 8})
+    remote.issues[9] = issue.model_copy(update={"number": 9})
+    remote.remove_label(9, "agent-ready")
+    remote.add_labels(9, "escaped")
+    daemon.step()
+    assert [
+        row[0] for row in daemon.store.db.execute("SELECT issue FROM escaped_issues ORDER BY issue")
+    ] == [7, 8]
+    assert daemon.store.jobs() == [merged]
+    assert not daemon.active and not remote.comments
+    with monkeypatch.context() as patch:
+        patch.setattr(remote, "list_issues", Mock(side_effect=GitHubError("timeout")))
+        daemon.step()
+        assert daemon.store.db.execute("SELECT bugs FROM escaped_bugs").fetchone()[0] == 2
+    remote.remove_label(7, "escaped")
+    remote.remove_label(8, "punch")
+    daemon.step()
+    assert not daemon.store.db.execute("SELECT * FROM escaped_bugs").fetchall()
+    assert not daemon.active

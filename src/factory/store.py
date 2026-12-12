@@ -17,8 +17,9 @@ from .models import (
     JobType,
     QuotaReading,
 )
+from .redaction import redact
 
-_MIGRATIONS = ("001_schema.sql", "002_metrics.sql", "003_daemon.sql")
+_MIGRATIONS = ("001_schema.sql", "002_metrics.sql", "003_daemon.sql", "004_reporting.sql")
 
 
 def _stamp(value: datetime | None) -> str | None:
@@ -94,6 +95,7 @@ class Store:
         data.update(
             created_at=_stamp(job.created_at),
             merged_at=_stamp(job.merged_at),
+            pr_created_at=_stamp(job.pr_created_at),
             labels=json.dumps(sorted(job.labels)),
             fix_logs=json.dumps(job.fix_logs),
         )
@@ -101,17 +103,18 @@ class Store:
             """
                 INSERT INTO jobs (game, issue, job_type, created_at, title, body, state,
                                   labels, assigned_agent, pr_number, pr_author, merged_at,
-                                  head_sha, pending_sha, fix_logs, escalation_reason)
+                                  head_sha, pending_sha, fix_logs, escalation_reason, pr_created_at)
                 VALUES (:game, :issue, :job_type, :created_at, :title, :body, :state,
                         :labels, :assigned_agent, :pr_number, :pr_author, :merged_at,
-                        :head_sha, :pending_sha, :fix_logs, :escalation_reason)
+                        :head_sha, :pending_sha, :fix_logs, :escalation_reason, :pr_created_at)
                 ON CONFLICT(game, issue) DO UPDATE SET
                     job_type=excluded.job_type, title=excluded.title, body=excluded.body,
                     state=excluded.state, labels=excluded.labels,
                     assigned_agent=excluded.assigned_agent, pr_number=excluded.pr_number,
                     pr_author=excluded.pr_author, merged_at=excluded.merged_at,
                     head_sha=excluded.head_sha, pending_sha=excluded.pending_sha,
-                    fix_logs=excluded.fix_logs, escalation_reason=excluded.escalation_reason
+                    fix_logs=excluded.fix_logs, escalation_reason=excluded.escalation_reason,
+                    pr_created_at=excluded.pr_created_at
             """,
             data,
         )
@@ -126,7 +129,7 @@ class Store:
 
     @staticmethod
     def _job(row: sqlite3.Row) -> Job:
-        data = _dates(row, "created_at", "merged_at")
+        data = _dates(row, "created_at", "merged_at", "pr_created_at")
         data.update(
             labels=frozenset(json.loads(row["labels"])),
             fix_logs=tuple(json.loads(row["fix_logs"])),
@@ -287,16 +290,27 @@ class Store:
                 (game, pr, review_id, _stamp(submitted_at), state.lower()),
             )
 
+    def save_escaped_issues(self, game: str, issues: dict[int, datetime]) -> None:
+        """Replace only a complete, successful playtest snapshot, including closed issues."""
+        values = json.dumps({k: _stamp(v) for k, v in issues.items()}, sort_keys=True)
+        with self.db:
+            self.db.execute(
+                """INSERT INTO playtest_snapshots VALUES (?,?)
+                   ON CONFLICT(game) DO UPDATE SET escaped_json=excluded.escaped_json
+                   WHERE escaped_json != excluded.escaped_json""",
+                (game, values),
+            )
+
     def log_time(self, game: str, minutes: int, logged_at: datetime, note: str = "") -> None:
         with self.db:
             self.db.execute(
                 """
                 INSERT INTO human_time(game, minutes, logged_at, note) VALUES (?,?,?,?)
             """,
-                (game, minutes, _stamp(logged_at), note),
+                (game, minutes, _stamp(logged_at), redact(note)),
             )
 
-    def mark_published(self, game: str, published_at: datetime) -> None:
+    def mark_published(self, game: str, published_at: datetime) -> datetime:
         """Stop the clock once, even if the command is repeated."""
         with self.db:
             self.db.execute(
@@ -306,6 +320,10 @@ class Store:
             """,
                 (game, _stamp(published_at)),
             )
+            row = self.db.execute(
+                "SELECT published_at FROM publications WHERE game=?", (game,)
+            ).fetchone()
+            return datetime.fromisoformat(row["published_at"])
 
     def record_monthly_cost(self, at: datetime, dollars: float) -> None:
         """Snapshot the configured total subscription price for this UTC month."""

@@ -17,10 +17,12 @@ def branch_name(job: Job) -> str:
     return f"agent/{job.issue}-{slug}"
 
 
-def _git(folder: Path, *args: str) -> str:
+def _git(folder: Path, *args: str, index: Path | None = None) -> str:
     # A coordinator started by a git hook can inherit another checkout's index or git dir.
     env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
     env["GIT_TERMINAL_PROMPT"] = "0"
+    if index is not None:
+        env["GIT_INDEX_FILE"] = str(index)
     return subprocess.run(
         ["git", "-C", str(folder), *args],
         env=env,

@@ -3,10 +3,48 @@
 A local coordinator for coding agents. The design uses GitHub issues as a queue
 and pull request checks to verify work. Platform-specific code lives in adapters.
 
-Milestone 8 adds the first platform adapter, game template and `new-game`
-command. The coordinator discovers the adapter from a game's
+Milestone 9 adds local metrics and weekly report pull requests. The
+coordinator discovers the adapter from a game's
 `.factory-platform` file. It runs local checks on the job checkout before
 pushing and includes the adapter's required checks in every merge decision.
+
+## Metrics and weekly reports
+
+Use the same `owner/repository` identifier as the game's GitHub origin. Record
+hands-on minutes as a positive whole number. After publishing a game yourself,
+run `mark-published` to stop the clock. It only records a local timestamp and
+keeps the first value if repeated.
+
+```sh
+uv run factory log-time owner/my-game 15 "Playtested the tutorial"
+uv run factory mark-published owner/my-game
+uv run factory report
+```
+
+These commands use `~/.factory/factory.db` without requiring a running daemon,
+provider login or configuration file. The all-time report prints Markdown.
+Time notes, issue text, agent output and review comments stay out of reports.
+
+**Run `uv run factory report --week` from the coordinator checkout to open a PR.**
+It writes the current UTC ISO week to `reports/weekly/YYYY-WW.md`, pushes
+the report alone on `reports/weekly/YYYY-WW` and opens or updates a PR against
+`main`. An isolated Git index keeps the current branch and staged work intact.
+Rerunning with identical content avoids a duplicate commit. The command
+never merges the PR.
+
+| Metric | Weekly interpretation |
+| --- | --- |
+| Quota usage | Finished attempts started this week, grouped by agent and job type. Only measured five-hour deltas enter the mean. |
+| First-pass check rate | First completed check result for each PR opened this week. Pending PRs count in the denominator. Older records fall back to the first check or issue creation date. |
+| Review rejection rate | Change requests divided by all reviews submitted this week. |
+| Escaped bugs | Issues filed this week after a game merge with both `punch` and `escaped`. The daemon reads open and closed issues independently of approval for agent work. |
+| Human minutes | Time entries logged this week. |
+| Idea to publish | Publications recorded this week measured from the first plan, even in an earlier week. New unpublished plans show as pending. |
+| Dollars per game | Each attempt started this week receives its share of the full month's subscription snapshot. The current month's shares can change as new attempts start. |
+
+When multiple policy combinations have finished attempts, the report compares
+their success rates, quota limits and measured usage. It uses the scheduler,
+estimator and fixer recorded on each attempt, including mixed configurations.
 
 ## Creating a game
 
