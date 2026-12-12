@@ -3,8 +3,8 @@
 A local coordinator for coding agents. The design uses GitHub issues as a queue
 and pull request checks to verify work. Platform-specific code lives in adapters.
 
-Milestone 4 adds agent runners and per-job Git worktrees. The GitHub client,
-daemon, CLI and platform template are planned in
+Milestone 5 adds a GitHub CLI client and label setup. The daemon, coordinator
+CLI and platform template are planned in
 [CODEX_BUILD.md](CODEX_BUILD.md).
 
 ## Development
@@ -100,3 +100,36 @@ Construct `ClaudeRunner`, `CodexRunner` or `AgyRunner` from its module under
 The example commands use subscription logins and each CLI's own permission
 controls. The runner checks the worktree and launch directory. A Git worktree
 alone does not sandbox the process. Use trusted repositories and configuration.
+
+## GitHub client
+
+`factory.github.GitHubClient` uses an authenticated GitHub CLI with
+`gh api --paginate --slurp` support. Give it the full repository name on
+GitHub.com. For example, to read the approved issue queue, use
+
+```python
+from factory.github import GitHubClient
+
+github = GitHubClient("owner/game")
+for issue in github.list_issues(label="agent-ready"):
+    print(issue.number, issue.title, sorted(issue.label_names))
+```
+
+`github.bootstrap_labels(config)` creates missing lifecycle, job type and
+playtest labels. It uses the configured agent names and maximum fix attempts.
+It preserves existing labels and their colors. Use `add_labels` and
+`remove_label` to change individual labels on an issue or PR.
+
+For an already pushed branch, `upsert_pull_request` opens a PR or updates
+the matching open PR. Pass its `head_sha` to `list_checks`. Discussion
+comments, submitted reviews and inline feedback are available separately
+through `list_comments`, `list_reviews` and `list_review_comments`.
+
+Merging requires an explicit `merge_pull_request` call with the reviewed
+head SHA. The caller decides whether reviews and checks permit a merge.
+The client refuses protected `.github/` changes, including renames, and
+blocks an incomplete file list or a revision change during inspection.
+Failures raise `GitHubError` without exposing raw CLI diagnostics. Inspect
+remote state after a write timeout before retrying.
+
+The [offline fixtures](tests/fixtures/github/README.md) need no GitHub login.

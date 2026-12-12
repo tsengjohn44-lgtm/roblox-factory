@@ -1,0 +1,105 @@
+[
+  [
+    {
+      "filename": "README.md",
+      "status": "modified"
+    },
+    {
+      "filename": "config.example.yaml",
+      "status": "modified"
+    },
+    {
+      "filename": "prompts",
+      "status": "added"
+    },
+    {
+      "filename": "src/factory/prompts/.gitkeep",
+      "status": "renamed",
+      "previous_filename": "prompts/.gitkeep"
+    },
+    {
+      "filename": "src/factory/prompts/feature.md",
+      "status": "added"
+    },
+    {
+      "filename": "src/factory/prompts/fix-from-failure.md",
+      "status": "added"
+    },
+    {
+      "filename": "src/factory/prompts/plan.md",
+      "status": "added"
+    },
+    {
+      "filename": "src/factory/prompts/polish.md",
+      "status": "added"
+    },
+    {
+      "filename": "src/factory/prompts/review.md",
+      "status": "added"
+    },
+    {
+      "filename": "src/factory/prompts/test.md",
+      "status": "added"
+    },
+    {
+      "filename": "src/factory/prompts/trend-scout.md",
+      "status": "added"
+    },
+    {
+      "filename": "src/factory/redaction.py",
+      "status": "added"
+    },
+    {
+      "filename": "src/factory/runners/_worker.py",
+      "status": "added"
+    },
+    {
+      "filename": "src/factory/runners/agy.py",
+      "status": "added"
+    },
+    {
+      "filename": "src/factory/runners/base.py",
+      "status": "added"
+    },
+    {
+      "filename": "src/factory/runners/claude.py",
+      "status": "added"
+    },
+    {
+      "filename": "src/factory/runners/codex.py",
+      "status": "added"
+    },
+    {
+      "filename": "src/factory/runners/fake.py",
+      "status": "added"
+    },
+    {
+      "filename": "src/factory/runners/prompts.py",
+      "status": "added"
+    },
+    {
+      "filename": "src/factory/worktrees.py",
+      "status": "added"
+    },
+    {
+      "filename": "tests/conftest.py",
+      "status": "added"
+    },
+    {
+      "filename": "tests/e2e/test_runner.py",
+      "status": "added"
+    },
+    {
+      "filename": "tests/unit/test_config.py",
+      "status": "modified"
+    },
+    {
+      "filename": "tests/unit/test_runners.py",
+      "status": "added"
+    },
+    {
+      "filename": "tests/unit/test_worktrees.py",
+      "status": "added"
+    }
+  ]
+]
