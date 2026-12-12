@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Platform-independent coordinator for coding agents and GitHub checks"
 readme = "README.md"
 requires-python = ">=3.12"
-dependencies = []
+dependencies = ["pydantic>=2.11,<3", "pyyaml>=6.0.2,<7"]
 
 [build-system]
 requires = ["uv_build>=0.12.0,<0.13"]

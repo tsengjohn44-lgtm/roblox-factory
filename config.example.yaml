@@ -1,0 +1,44 @@
+# Copy to ~/.factory/config.yaml. Use local CLI subscriptions only.
+poll_seconds: 60
+max_parallel_jobs: 2
+timeout_minutes: 45
+max_fix_attempts: 2
+safety_margin: 1.5
+stale_after_minutes: 30
+default_backoff_minutes: 60
+alpha: 0.3
+
+brain: {scheduler: baseline, estimator: baseline, fixer: baseline}
+sensor_trust:
+  claude_statusline: 0.9
+  codex_sessions: 0.6
+  agy_usage: 0.3
+
+# Choose model names from each installed CLI before enabling runners.
+# VERIFY: Replace the example quota patterns with observed CLI messages.
+agents:
+  claude:
+    cmd: ["claude", "-p", "{prompt}"]
+    tiers: {strong: "<model>", standard: "<model>", cheap: "<model>"}
+    monthly_cost: 20
+    limit_patterns: ['(?i)usage limit reached']
+  codex:
+    cmd: ["codex", "exec", "{prompt}"]
+    tiers: {strong: "<model>", standard: "<model>", cheap: "<model>"}
+    monthly_cost: 20
+    limit_patterns: ['(?i)usage limit reached']
+  agy:
+    # VERIFY: Check non-interactive invocation against installed agy --help.
+    cmd: ["agy", "-p", "{prompt}"]
+    tiers: {strong: "<model>", standard: "<model>", cheap: "<model>"}
+    monthly_cost: 20
+    limit_patterns: ['(?i)quota exceeded']
+
+# Ordered by preference. Review authors are excluded at assignment time.
+routing:
+  plan: {tier: strong, agents: [claude]}
+  feature: {tier: standard, agents: [claude, codex]}
+  fix: {tier: cheap, agents: [codex, claude, agy]}
+  review: {tier: strong, agents: [codex, claude]}
+  polish: {tier: standard, agents: [agy, codex]}
+  test: {tier: cheap, agents: [codex, claude]}
