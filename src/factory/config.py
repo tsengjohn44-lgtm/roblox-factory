@@ -80,6 +80,7 @@ class Config(Settings):
     alpha: Weight = 0.3
     brain: BrainVersions = BrainVersions()
     sensor_trust: SensorTrust = SensorTrust()
+    agy_model_group: Text = "Gemini Models"
     agents: dict[Text, AgentConfig]
     routing: dict[JobType, Route]
 

@@ -1,0 +1,2 @@
+Gemini Models	Weekly Limit Remaining	quota info unavailable
+Claude and GPT models	Five Hour Limit Remaining	90%

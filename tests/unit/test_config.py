@@ -31,12 +31,14 @@ def test_default_path_and_overrides(settings, tmp_path, monkeypatch):
     path.parent.mkdir()
     settings["brain"] = {"scheduler": "human"}
     del settings["poll_seconds"]
+    del settings["agy_model_group"]
     settings["routing"]["plan"]["agents"] = ["agy"]
     path.write_text(yaml.safe_dump(settings))
     config = load_config()
     assert config.brain == BrainVersions(scheduler="human")
     assert config.routing[JobType.PLAN].agents == ["agy"]
     assert config.poll_seconds == 60
+    assert config.agy_model_group == "Gemini Models"
 
 
 @pytest.mark.parametrize(
@@ -47,6 +49,7 @@ def test_default_path_and_overrides(settings, tmp_path, monkeypatch):
         ("max_parallel_jobs", -1),
         ("sensor_trust.aga", 1),
         ("sensor_trust.agy_usage", 1.1),
+        ("agy_model_group", "  "),
         ("alpha", -1),
         ("brain.fixer", "missing"),
         ("brain.schedulr", "human"),

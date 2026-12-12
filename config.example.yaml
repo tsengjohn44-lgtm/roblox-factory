@@ -14,6 +14,9 @@ sensor_trust:
   codex_sessions: 0.6
   agy_usage: 0.3
 
+# VERIFY: Match one model group in the local `agy usage` output.
+agy_model_group: "Gemini Models"
+
 # Choose model names from each installed CLI before enabling runners.
 # VERIFY: Replace the example quota patterns with observed CLI messages.
 agents:
