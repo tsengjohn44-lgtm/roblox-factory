@@ -114,10 +114,18 @@ class CostSample:
 
 @dataclass(frozen=True)
 class AgentState:
+    """Latest snapshot supplied by the coordinator.
+
+    limited_until is the provider reset or the end of the configured backoff
+    when no reset is known. In the latter case probe_required stays true
+    until a cheap probe succeeds. All times are timezone-aware.
+    """
+
     spec: AgentSpec
     idle: bool
     reading: QuotaReading | None
     limited_until: datetime | None = None
+    probe_required: bool = False
 
 
 @dataclass(frozen=True)
@@ -136,6 +144,12 @@ class CheckResult:
 
 @dataclass(frozen=True)
 class FixEvent:
+    """One failure with its PR author, old and new changed paths and ordered evidence.
+
+    completed_fixes counts finished retries, excluding quota interruptions.
+    logs contains failure output or review comments, oldest first.
+    """
+
     job: Job
     author: str
     trigger: Literal["check_failed", "changes_requested", "limit"]
@@ -146,6 +160,13 @@ class FixEvent:
 
 @dataclass(frozen=True)
 class FixDecision:
+    """Instructions for the coordinator, without side effects.
+
+    retry names the requested agent and supplies prompt context. requeue
+    preserves the retry count. escalate stops retries and instructs the
+    coordinator to apply needs-jonathan and post the reason once.
+    """
+
     action: Literal["retry", "requeue", "escalate"]
     reason: str
     agent: str | None = None

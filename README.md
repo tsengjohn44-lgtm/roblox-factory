@@ -3,8 +3,9 @@
 A local coordinator for coding agents. The design uses GitHub issues as a queue
 and pull request checks to verify work. Platform-specific code lives in adapters.
 
-Milestone 5 adds a GitHub CLI client and label setup. The daemon, coordinator
-CLI and platform template are planned in
+Milestone 6 adds baseline policies and behavior specifications for the
+human-owned scheduler, estimator and fixer. The daemon, coordinator CLI
+and platform template are planned in
 [CODEX_BUILD.md](CODEX_BUILD.md).
 
 ## Development
@@ -20,8 +21,9 @@ uv run pytest
 ```
 
 The tests run offline after setup. Pytest excludes the `human` marker by default,
-including in CI. Once the policy specifications exist, run them separately with
-`uv run pytest -m human`.
+including in CI. Run the [policy specifications](tests/spec) separately with
+`uv run pytest -m human`. They will fail with `NotImplementedError` until
+the corresponding human-owned methods are implemented.
 
 Read [AGENTS.md](AGENTS.md) before contributing. Keep each milestone in its own
 pull request and wait for approval before starting the next one.
@@ -34,10 +36,12 @@ Validate the example and try the schema without touching your home directory.
 uv run python - <<'PY'
 from pathlib import Path
 from factory.config import load_config
+from factory.policies import build_policies
 from factory.store import Store
 
 config = load_config(Path("config.example.yaml"))
-print(config.routing)
+policies = build_policies(config)
+print(policies.versions)
 with Store(":memory:") as store:
     print(store.db.execute("PRAGMA user_version").fetchone()[0])
 PY
@@ -55,6 +59,30 @@ the combined required checks for one PR run. A rerun needs a new ID.
 First-pass rates include pending PRs in the denominator. Usage is unknown
 when a reading is missing or a counter decreases. Record the monthly cost
 from `config.monthly_cost` for each UTC month to allocate it by attempt count.
+
+## Policy selection
+
+Each of `brain.scheduler`, `brain.estimator` and `brain.fixer` selects either
+`baseline` or `human` independently. The example uses all three baselines.
+Reuse the result of `build_policies(config)` across polls to preserve rotation
+and observation history. Supply `policies.versions` as the attempt's `brain`
+value so its metrics reflect the actual selection.
+
+| Baseline | Behavior |
+| --- | --- |
+| `RoundRobinScheduler` | Walks the queue in order and rotates through each configured route's available agents. It excludes self-reviews and respects free slots. |
+| `GaugeOnlyEstimator` | Uses the latest five-hour gauge or assumes 50% remains. It ignores samples and quotes a fixed cost of one percentage point per attempt. |
+| `SimpleFixer` | Requests one retry by the eligible author when enabled, then escalates. Quota interruptions requeue. Changes under `.github/` always escalate. |
+
+The caller supplies `AgentState.limited_until` from the provider reset time
+or the configured backoff deadline. For an unknown reset, set `probe_required`
+to reserve the next assignment for a cheap probe. The fixer returns a decision
+for the caller to apply. It never writes labels or comments itself.
+
+The [human-owned files](src/factory/brain) start as stubs. Selecting one
+uses it directly, so keep that component on `baseline` until its specs pass.
+The estimator specs use the first cost sample to initialize each average.
+The scheduler specs favor the earlier weekly reset at equal usage.
 
 ## Quota sensors
 
