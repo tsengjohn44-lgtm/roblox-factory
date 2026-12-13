@@ -11,14 +11,14 @@ from pathlib import Path
 from .adapters.base import load_adapter, repository_adapter
 from .config import Config, load_config
 from .daemon import Daemon, roster, utc_now
+from .doctor import doctor
 from .github import GitHubClient
+from .initialize import SetupError, initialize
 from .metrics import Week, render_report
 from .new_game import new_game
 from .policies import build_policies
-from .runners.agy import AgyRunner
+from .runners import RUNNERS
 from .runners.base import cancel_workers
-from .runners.claude import ClaudeRunner
-from .runners.codex import CodexRunner
 from .sensors import AgyUsageSensor, ClaudeStatuslineSensor, CodexSessionsSensor
 from .store import Store
 from .weekly import ReportError, weekly_pr
@@ -80,18 +80,17 @@ def run(args: argparse.Namespace, config: Config, store: Store, home: Path) -> N
         raise ValueError("resume before restarting")
     repo = args.repo.resolve(strict=True)
     github = GitHubClient(github_origin(repo))
-    providers = {
-        "claude": (ClaudeRunner, ClaudeStatuslineSensor),
-        "codex": (CodexRunner, CodexSessionsSensor),
-        "agy": (AgyRunner, AgyUsageSensor),
+    sensor_types = {
+        "claude": ClaudeStatuslineSensor,
+        "codex": CodexSessionsSensor,
+        "agy": AgyUsageSensor,
     }
-    if config.agents.keys() - providers.keys():
+    if config.agents.keys() - RUNNERS.keys():
         raise ValueError("unknown runner")
     runners, sensors = {}, []
     for name in config.agents:
-        runner, sensor = providers[name]
-        runners[name] = runner(config, repo, home=home)
-        sensors.append(sensor(config))
+        runners[name] = RUNNERS[name](config, repo, home=home)
+        sensors.append(sensor_types[name](config))
     Daemon(
         config,
         store,
@@ -139,6 +138,23 @@ def _metrics(args: argparse.Namespace, store: Store) -> None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="factory")
     commands = parser.add_subparsers(dest="command", required=True)
+    init = commands.add_parser(
+        "init", help="create local state and optionally install a Claude hook"
+    )
+    hooks = init.add_mutually_exclusive_group()
+    hooks.add_argument(
+        "--install-statusline",
+        action="store_true",
+        default=None,
+        help="opt in to installing the factory quota status line in Claude user settings",
+    )
+    hooks.add_argument(
+        "--no-statusline",
+        dest="install_statusline",
+        action="store_false",
+        help="leave Claude settings untouched without prompting",
+    )
+    commands.add_parser("doctor", help="check coordinator setup, authentication and quota sources")
     report = commands.add_parser("report", help="print factory metrics from SQLite")
     report.add_argument(
         "--week",
@@ -179,6 +195,11 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     home = Path.home() / ".factory"
     try:
+        if args.command == "init":
+            initialize(home, install_statusline=args.install_statusline)
+            return 0
+        if args.command == "doctor":
+            return doctor(home)
         if args.command in {"pause", "resume", "stop"}:
             control(home, args.command)
             return 0
@@ -208,7 +229,7 @@ def main(argv: list[str] | None = None) -> int:
                 display(config, store, home, status=args.command == "status")
     except KeyboardInterrupt:
         return 130
-    except ReportError as exc:
+    except (ReportError, SetupError) as exc:
         print(str(exc), file=sys.stderr)
         return 1
     except BlockingIOError:

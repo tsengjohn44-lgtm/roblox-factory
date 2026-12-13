@@ -1,12 +1,183 @@
 # roblox-factory
 
-A local coordinator for coding agents. The design uses GitHub issues as a queue
-and pull request checks to verify work. Platform-specific code lives in adapters.
+Run a coordinator on a Mac to turn approved GitHub issues into checked pull
+requests. Each job gets a Git worktree, a local subscription CLI and a tmux
+worker. GitHub Actions verifies the result. The coordinator can retry a failed
+change, ask for human review or merge an eligible PR.
 
-Milestone 9 adds local metrics and weekly report pull requests. The
-coordinator discovers the adapter from a game's
-`.factory-platform` file. It runs local checks on the job checkout before
-pushing and includes the adapter's required checks in every merge decision.
+Start with the [architecture](docs/architecture.md) for the job lifecycle or
+the [adapter guide](docs/adapters.md) for game verification. Roblox is the
+first supported platform. Publishing a game remains a human step.
+
+## Install on macOS
+
+Install Git, [uv](https://docs.astral.sh/uv/getting-started/installation/),
+tmux and [GitHub CLI](https://cli.github.com/). With Homebrew you can run
+`brew install git uv tmux gh`. The coordinator requires Python 3.12 or newer.
+Run the following from a directory where you keep repositories. Replace
+`OWNER` with the owner of this private repository.
+
+```sh
+gh auth login
+gh repo clone OWNER/roblox-factory
+cd roblox-factory
+./scripts/bootstrap.sh
+source .venv/bin/activate
+factory --help
+```
+
+Bootstrap runs `uv sync --locked` and `factory init`. It creates the local
+database, log directories, quota cache directory and a copy of
+[config.example.yaml](config.example.yaml) in
+`~/.factory/`. Rerunning applies outstanding database migrations and keeps
+your config, job history and pause/stop flags. Keep this directory private.
+In a new terminal activate the environment again or use `uv run factory` from
+the coordinator checkout.
+
+For a local preview without provider accounts, pass `--no-statusline` to
+bootstrap and try [creating a game](#creating-a-game) with `--dry-run`.
+The [offline tests](#development) also work without provider logins.
+
+### Configure the agents
+
+1. Install and sign in to [Claude Code](https://code.claude.com/docs/en/setup),
+   [Codex CLI](https://developers.openai.com/codex/cli/) and
+   [Antigravity CLI](https://antigravity.google/docs/cli/commands/usage/)
+   (`agy` 1.5.22 or later) with subscription accounts. Use the same Mac user
+   and PATH that will run the daemon. Keep agent API keys out of the environment,
+   YAML, prompts and repositories.
+2. In `~/.factory/config.yaml` replace every `<model>` for the cheap, standard
+   and strong tiers. Use model names available to your accounts. Check the
+   command arrays against `claude --help`, `codex exec --help` and `agy --help`.
+   Keep `{model}` and `{prompt}` as separate arguments. Update the quota error
+   patterns and match `agy_model_group` to `agy usage`.
+3. If you use fewer providers, remove each unused entry from `agents` and
+   from every list under `routing`. Keep at least one agent on each route.
+   Reviews need an eligible agent other than the PR author. Check the monthly
+   costs, which feed the reports. Leave the three policies on `baseline`.
+4. Set your Git commit identity, confirm push access to the game repository,
+   then run `factory doctor` or `./scripts/doctor.sh`. For a Roblox game, also
+   follow the [game setup guide](src/factory/adapters/roblox/template/README.md).
+
+### Claude quota hook
+
+`factory init` asks before installing the optional
+[status line](https://code.claude.com/docs/en/statusline). Press Enter to
+decline. Noninteractive setup skips it by default. Use
+`factory init --install-statusline` to opt in explicitly or refresh the script.
+`factory init --no-statusline` leaves Claude settings alone.
+
+The installer copies [claude-statusline.sh](scripts/claude-statusline.sh) to
+`~/.factory/` and adds `statusLine` to `~/.claude/settings.json` (or the
+[configured Claude directory](https://code.claude.com/docs/en/env-vars) if
+`CLAUDE_CONFIG_DIR` is set). It preserves unrelated settings and refuses to
+replace a custom status line. To keep an existing status line, have its script
+pass a copy of the same JSON input to the factory script and discard the
+factory script's stdout. To disable the installed hook, remove its
+`statusLine` entry from user settings.
+
+The hook needs `python3` on Claude's PATH. It displays usage and atomically
+saves only the supplied five-hour and weekly percentages and reset times in
+`~/.factory/quota/claude.json`. Missing or invalid input leaves the previous
+file and its timestamp unchanged. Start a Claude session and wait for a
+response before checking for a new reading.
+
+### Read the diagnostics
+
+Doctor prints `PASS` or `FAIL` for each check. A required failure exits with
+status 1. Run it again after correcting the indicated item.
+
+| Check | What to inspect after a failure |
+| --- | --- |
+| Local state | Run `factory init` for missing files or migrations. Inspect YAML and permissions. Back up a damaged database before attempting repairs. |
+| Git, uv, gh or tmux | Check PATH and versions. The tmux probe starts a short-lived detached session on its own socket. |
+| GitHub auth | Run `gh auth status --active --hostname github.com`. Check network and sign-in. Repository and workflow permissions need separate verification. |
+| Agent models and auth | Check placeholders and run `claude auth status` or `codex login status`. A successful login alone cannot confirm the billing plan or model entitlement. |
+| Antigravity | Doctor uses one `agy usage` result for both account access and the configured quota group. Check the CLI version and output format. |
+| Optional local sensors | An empty, stale Claude cache or absent Codex quota event can occur before first use. These failures alone allow exit 0. See [quota sensors](#quota-sensors). |
+
+Doctor can contact GitHub and providers through their status commands. It
+never sends a coding prompt, starts the daemon or writes a GitHub change.
+
+## Creating a game
+
+Preview the generated tree in an unused directory. The preview writes local
+files only. It works without a config, GitHub login, Studio or cloud key.
+
+```sh
+uv run factory new-game test-obby --platform roblox --dry-run --output-dir /tmp
+```
+
+For live creation, prepare `~/.factory/config.yaml`, Git identity, and an
+authenticated GitHub CLI with permission to create private repositories,
+push workflows and apply branch protection. Choose a parent outside this
+checkout and a fresh game name.
+
+```sh
+uv run factory new-game my-game --platform roblox --output-dir "$HOME/Github"
+```
+
+Live creation commits the template on `main`, pushes to a new private repo
+under the authenticated account, requires status checks and CODEOWNERS
+review, and bootstraps the queue labels. If GitHub refuses a step, inspect
+the local and remote state before retrying. No existing folder is replaced.
+Follow the [template setup guide](src/factory/adapters/roblox/template/README.md)
+to configure the isolated test environment before approving work.
+The coordinator's sample PR check builds a dry-run project with the template
+action and tests its cloud client against offline responses. Live engine
+testing runs only in the generated game's protected workflow.
+
+## Operating the coordinator
+
+Run one daemon per factory home, for one trusted game repository at a time.
+Use an authenticated GitHub CLI and a local clone with a single GitHub.com
+`origin` for both fetch and push. Live `new-game` sets up the queue labels.
+For existing repositories, [bootstrap the labels](#github-client) once.
+Start the foreground process
+inside tmux to keep it running when you disconnect.
+
+```sh
+uv run factory run --repo /path/to/game --base main
+# In another terminal, from the coordinator project
+uv run factory status
+uv run factory quota
+uv run factory pause
+uv run factory resume
+uv run factory stop
+```
+
+**Running the daemon enables pushes and automatic merges.** The checkout
+defaults to the current directory. Repeat `--required-check` for every required
+check name in the game repository. These names are added to the adapter's
+required checks. Roblox requires `game-checks` and `engine-tests`. If neither
+the command nor an adapter names any checks, all observed runs must pass.
+An empty set of runs always waits. Enable branch protection for
+required checks and approvals on GitHub. The daemon waits for unresolved
+change requests and leaves drafts alone. It does not require a separate
+approval when there are no objections and the repository permits merging.
+
+- Apply `agent-ready` and one `type:...` label to an open issue to approve it.
+  Use `plan`, `feature`, `fix`, `review`, `polish` or `test` for the type.
+  For a review task, identify the tracked target with `PR #42` or its GitHub
+  URL in the title or body. This lets the scheduler exclude the author.
+  Remove `agent-ready` to withdraw approval. A blocked issue gets one
+  explanation and `needs-jonathan`. Remove that label and restore
+  `agent-ready` to release the hold after resolving the problem.
+- `pause` sets `~/.factory/PAUSE`. Workers can finish while polling is paused.
+  `stop` also sets `STOP`, signals the factory workers directly and asks the
+  foreground process to exit. After a stop, use `resume` and start `run` again.
+- `status` and `quota` read the latest stored snapshot without launching CLIs.
+  Times are UTC. See `~/.factory/logs/daemon.jsonl` for decisions. On restart
+  the coordinator cancels detached work, requeues unfinished attempts and
+  reconciles labels with SQLite. It can retry a pending PR write at the
+  recorded commit without running the agent again.
+- If a five-hour gauge delta is unavailable, the coordinator estimates a
+  sample from the fraction of a five-hour window spent running. The baseline
+  ignores these samples. Unknown resets use the configured backoff followed
+  by one cheap probe.
+
+Run `uv run pytest tests/e2e/test_daemon.py` to exercise the full loop with
+two fake agents, real temporary Git repositories and a simulated GitHub.
 
 ## Metrics and weekly reports
 
@@ -46,122 +217,9 @@ When multiple policy combinations have finished attempts, the report compares
 their success rates, quota limits and measured usage. It uses the scheduler,
 estimator and fixer recorded on each attempt, including mixed configurations.
 
-## Creating a game
-
-Preview the generated tree in an unused directory. The preview writes local
-files only. It works without a config, GitHub login, Studio or cloud key.
-
-```sh
-uv run factory new-game test-obby --platform roblox --dry-run --output-dir /tmp
-```
-
-For live creation, prepare `~/.factory/config.yaml`, Git identity, and an
-authenticated GitHub CLI with permission to create private repositories,
-push workflows and apply branch protection. Choose a parent outside this
-checkout and a fresh game name.
-
-```sh
-uv run factory new-game my-game --platform roblox --output-dir "$HOME/Github"
-```
-
-Live creation commits the template on `main`, pushes to a new private repo
-under the authenticated account, requires status checks and CODEOWNERS
-review, and bootstraps the queue labels. If GitHub refuses a step, inspect
-the local and remote state before retrying. No existing folder is replaced.
-Follow the [template setup guide](src/factory/adapters/roblox/template/README.md)
-to configure the isolated test environment before approving work.
-The coordinator's sample PR check builds a dry-run project with the template
-action and tests its cloud client against offline responses. Live engine
-testing runs only in the generated game's protected workflow.
-
-## Operating the coordinator
-
-Run one daemon per factory home, for one trusted game repository at a time.
-Use an authenticated GitHub CLI and a local clone with a single GitHub.com
-`origin` for both fetch and push. Start with [config.example.yaml](config.example.yaml)
-as `~/.factory/config.yaml`, fill in the model names and check the provider
-commands and limit patterns. Create the [queue labels](#github-client) once.
-
-```sh
-uv run factory run --repo /path/to/game --base main --required-check checks
-# In another terminal, from the coordinator project
-uv run factory status
-uv run factory quota
-uv run factory pause
-uv run factory resume
-uv run factory stop
-```
-
-**Running the daemon enables pushes and automatic merges.** The checkout
-defaults to the current directory. Repeat `--required-check` for every required
-check name in the game repository. Without the flag, all observed check runs
-must pass. An empty set of runs always waits. Enable branch protection for
-required checks and approvals on GitHub. The daemon waits for unresolved
-change requests and leaves drafts alone. It does not require a separate
-approval when there are no objections and the repository permits merging.
-
-- Apply `agent-ready` and one `type:...` label to an open issue to approve it.
-  For a review task, identify the tracked target with `PR #42` or its GitHub
-  URL in the title or body. This lets the scheduler exclude the author.
-  Remove `agent-ready` to withdraw approval. A blocked issue gets one
-  explanation and `needs-jonathan`. Remove that label and restore
-  `agent-ready` to release the hold after resolving the problem.
-- `pause` sets `~/.factory/PAUSE`. Workers can finish while polling is paused.
-  `stop` also sets `STOP`, signals the factory workers directly and asks the
-  foreground process to exit. After a stop, use `resume` and start `run` again.
-- `status` and `quota` read the latest stored snapshot without launching CLIs.
-  Times are UTC. See `~/.factory/logs/daemon.jsonl` for decisions. On restart
-  the coordinator cancels detached work, requeues unfinished attempts and
-  reconciles labels with SQLite. It can retry a pending PR write at the
-  recorded commit without running the agent again.
-- If a five-hour gauge delta is unavailable, the coordinator estimates a
-  sample from the fraction of a five-hour window spent running. The baseline
-  ignores these samples. Unknown resets use the configured backoff followed
-  by one cheap probe.
-
-Run `uv run pytest tests/e2e/test_daemon.py` to exercise the full loop with
-two fake agents, real temporary Git repositories and a simulated GitHub.
-
-## Development
-
-Install [uv](https://docs.astral.sh/uv/getting-started/installation/), Git and
-tmux. Use Python 3.12 or newer. From the repository root, run
-
-```sh
-uv sync --locked
-uv run ruff format --check
-uv run ruff check
-uv run pytest
-```
-
-The tests run offline after setup. Pytest excludes the `human` marker by default,
-including in CI. Run the [policy specifications](tests/spec) separately with
-`uv run pytest -m human`. They will fail with `NotImplementedError` until
-the corresponding human-owned methods are implemented.
-
-Read [AGENTS.md](AGENTS.md) before contributing. Keep each milestone in its own
-pull request and wait for approval before starting the next one.
-
 ## Configuration and storage
 
-Validate the example and try the schema without touching your home directory.
-
-```sh
-uv run python - <<'PY'
-from pathlib import Path
-from factory.config import load_config
-from factory.policies import build_policies
-from factory.store import Store
-
-config = load_config(Path("config.example.yaml"))
-policies = build_policies(config)
-print(policies.versions)
-with Store(":memory:") as store:
-    print(store.db.execute("PRAGMA user_version").fetchone()[0])
-PY
-```
-
-By default, `load_config()` reads `~/.factory/config.yaml` and `Store()` opens
+`load_config()` reads `~/.factory/config.yaml` and `Store()` opens
 `~/.factory/factory.db`. The example uses a 30-minute freshness window and
 three $20 monthly subscriptions. Before running a provider, replace its
 `<model>` placeholders and verify its limit patterns. Older configurations
@@ -171,16 +229,15 @@ The store expects timezone-aware timestamps and normalizes them to UTC.
 Use one stable game identifier per repository. Each check record represents
 the combined required checks for one PR run. A rerun needs a new ID.
 First-pass rates include pending PRs in the denominator. Usage is unknown
-when a reading is missing or a counter decreases. Record the monthly cost
-from `config.monthly_cost` for each UTC month to allocate it by attempt count.
+when a reading is missing or a counter decreases. The daemon snapshots
+`config.monthly_cost` for each UTC month to allocate it by attempt count.
 
 ## Policy selection
 
 Each of `brain.scheduler`, `brain.estimator` and `brain.fixer` selects either
 `baseline` or `human` independently. The example uses all three baselines.
-Reuse the result of `build_policies(config)` across polls to preserve rotation
-and observation history. Supply `policies.versions` as the attempt's `brain`
-value so its metrics reflect the actual selection.
+The daemon retains the policies between polls and records all three
+versions on each attempt.
 
 | Baseline | Behavior |
 | --- | --- |
@@ -188,10 +245,8 @@ value so its metrics reflect the actual selection.
 | `GaugeOnlyEstimator` | Uses the latest five-hour gauge or assumes 50% remains. It ignores samples and quotes a fixed cost of one percentage point per attempt. |
 | `SimpleFixer` | Requests one retry by the eligible author when enabled, then escalates. Quota interruptions requeue. Changes under `.github/` always escalate. |
 
-The caller supplies `AgentState.limited_until` from the provider reset time
-or the configured backoff deadline. For an unknown reset, set `probe_required`
-to reserve the next assignment for a cheap probe. The fixer returns a decision
-for the caller to apply. It never writes labels or comments itself.
+The daemon applies backoff and probe rules, records the fix decision and
+updates GitHub. The policies themselves do no GitHub writes.
 
 The [human-owned files](src/factory/brain) start as stubs. Selecting one
 uses it directly, so keep that component on `baseline` until its specs pass.
@@ -206,7 +261,7 @@ no usable window is available. Missing windows stay unknown.
 
 - `ClaudeStatuslineSensor` reads `~/.factory/quota/claude.json`. The file's
   modification time is the observation time. After `stale_after_minutes`,
-  trust falls to 30% of its configured value. The cache writer is planned for M10.
+  trust falls to 30% of its configured value. See the [hook](#claude-quota-hook).
 - `CodexSessionsSensor` compares event timestamps across JSONL files under
   `~/.codex/sessions/`. Reuse the instance to skip unchanged files between polls.
 - `AgyUsageSensor` runs `agy usage` with a ten-second timeout. Set
@@ -247,12 +302,14 @@ alone does not sandbox the process. Use trusted repositories and configuration.
 
 `factory.github.GitHubClient` uses an authenticated GitHub CLI with
 `gh api --paginate --slurp` support. Give it the full repository name on
-GitHub.com. For example, to read the approved issue queue, use
+GitHub.com. For example, to set up labels and read the queue, use
 
 ```python
+from factory.config import load_config
 from factory.github import GitHubClient
 
 github = GitHubClient("owner/game")
+github.bootstrap_labels(load_config())
 for issue in github.list_issues(label="agent-ready"):
     print(issue.number, issue.title, sorted(issue.label_names))
 ```
@@ -267,11 +324,31 @@ the matching open PR. Pass its `head_sha` to `list_checks`. Discussion
 comments, submitted reviews and inline feedback are available separately
 through `list_comments`, `list_reviews` and `list_review_comments`.
 
-Merging requires an explicit `merge_pull_request` call with the reviewed
-head SHA. The caller decides whether reviews and checks permit a merge.
-The client refuses protected `.github/` changes, including renames, and
-blocks an incomplete file list or a revision change during inspection.
+The daemon calls the merge operation with the reviewed head SHA after
+checks and review inspection. The client refuses protected `.github/` changes,
+including renames, and blocks an incomplete file list or a revision change
+during inspection.
 Failures raise `GitHubError` without exposing raw CLI diagnostics. Inspect
 remote state after a write timeout before retrying.
 
 The [offline fixtures](tests/fixtures/github/README.md) need no GitHub login.
+
+## Development
+
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/), Git and
+tmux. Use Python 3.12 or newer. From the repository root, run
+
+```sh
+uv sync --locked
+uv run ruff format --check
+uv run ruff check
+uv run pytest
+```
+
+The tests run offline after setup. Pytest excludes the `human` marker by default,
+including in CI. Run the [policy specifications](tests/spec) separately with
+`uv run pytest -m human`. They will fail with `NotImplementedError` until
+the corresponding human-owned methods are implemented.
+
+Read [AGENTS.md](AGENTS.md) before contributing. Keep each milestone in its own
+pull request and wait for approval before starting the next one.

@@ -20,6 +20,7 @@ from .models import (
 from .redaction import redact
 
 _MIGRATIONS = ("001_schema.sql", "002_metrics.sql", "003_daemon.sql", "004_reporting.sql")
+SCHEMA_VERSION = len(_MIGRATIONS)
 
 
 def _stamp(value: datetime | None) -> str | None:
@@ -43,7 +44,7 @@ def _migrate(db: sqlite3.Connection) -> None:
     with db:
         db.execute("BEGIN IMMEDIATE")
         version = db.execute("PRAGMA user_version").fetchone()[0]
-        if version > len(_MIGRATIONS):
+        if version > SCHEMA_VERSION:
             raise RuntimeError(f"database version {version} is newer than this factory")
         for number, name in enumerate(_MIGRATIONS[version:], start=version + 1):
             script = Path(__file__).with_name("migrations") / name
