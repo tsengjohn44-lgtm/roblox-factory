@@ -1,0 +1,1 @@
+../src/factory/claude-statusline.sh

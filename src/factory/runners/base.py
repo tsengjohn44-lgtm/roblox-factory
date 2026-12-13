@@ -13,13 +13,13 @@ from pathlib import Path
 from typing import ClassVar
 
 from ..config import Config
-from ..models import Assignment, Attempt
+from ..models import AgentSpec, Assignment, Attempt
 from ..redaction import redact
 from ..worktrees import prepare_worktree, validate_worktree
 from .prompts import render_prompt
 
 
-def _environment() -> dict[str, str]:
+def runner_environment() -> dict[str, str]:
     # Subscription CLIs use their own saved login. Never forward keys or a parent git context.
     keep = ("HOME", "USER", "LOGNAME", "PATH", "LANG", "LC_ALL", "TMPDIR", "SHELL")
     return {key: os.environ[key] for key in keep if key in os.environ}
@@ -41,7 +41,7 @@ class _Run:
 def _tmux(directory: Path, *args: str) -> int:
     return subprocess.run(
         ["tmux", "-L", directory.name, "-f", "/dev/null", *args],
-        env=_environment(),
+        env=runner_environment(),
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
@@ -102,16 +102,15 @@ class TmuxRunner:
         self.start(assignment, attempt, path, prompt)
         return path
 
-    def command(self, assignment: Assignment, prompt: str) -> list[str]:
-        """Substitute entire argv elements only. No shell interprets issue text."""
-        spec = self.config.agent_spec(self.agent)
-        model = spec.tiers[assignment.model_tier]
+    @classmethod
+    def validate_command(cls, spec: AgentSpec, model: str) -> None:
+        """Check the same launch constraints for doctor and for each assignment."""
         if model == "<model>" or model.startswith("-"):
             raise ValueError("configure a model name for the selected tier")
         if (
-            Path(spec.cmd[0]).name != self.agent
-            or (spec.cmd[0] != self.agent and not Path(spec.cmd[0]).is_absolute())
-            or self.noninteractive not in spec.cmd[1:]
+            Path(spec.cmd[0]).name != cls.agent
+            or (spec.cmd[0] != cls.agent and not Path(spec.cmd[0]).is_absolute())
+            or cls.noninteractive not in spec.cmd[1:]
             or spec.cmd.count("{model}") != 1
         ):
             raise ValueError("expected the non-interactive agent command with a {model} argument")
@@ -128,6 +127,12 @@ class TmuxRunner:
                 raise ValueError("agent command overrides checkout or permissions")
             if (value or flag) in {"danger-full-access", "bypassPermissions"}:
                 raise ValueError("agent command overrides permissions")
+
+    def command(self, assignment: Assignment, prompt: str) -> list[str]:
+        """Substitute entire argv elements only. No shell interprets issue text."""
+        spec = self.config.agent_spec(self.agent)
+        model = spec.tiers[assignment.model_tier]
+        self.validate_command(spec, model)
         values = {"{model}": model, "{prompt}": prompt}
         return [values.get(arg, arg) for arg in spec.cmd]
 
