@@ -135,6 +135,7 @@ class IssueQueue:
                 job,
                 state=JobState.PR_OPEN,
                 pr_number=pr.number,
+                pr_created_at=pr.created_at or job.pr_created_at,
                 pr_author=job.pr_author or job.assigned_agent,
                 head_sha=job.pending_sha,
                 pending_sha=None,

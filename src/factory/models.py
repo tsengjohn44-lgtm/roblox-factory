@@ -52,6 +52,7 @@ class Job:
     pending_sha: str | None = None
     fix_logs: tuple[str, ...] = ()  # One trigger per completed automatic fix.
     escalation_reason: str | None = None
+    pr_created_at: datetime | None = None
 
 
 @dataclass(frozen=True)

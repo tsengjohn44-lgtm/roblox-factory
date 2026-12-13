@@ -72,7 +72,7 @@ def test_rollback_orphan_and_invalid_time(db):
         db.save_attempt(replace(ATTEMPT, ended_at=NOW - timedelta(seconds=1), outcome="failure"))
 
 
-@pytest.mark.parametrize("version", [1, 2])
+@pytest.mark.parametrize("version", [1, 2, 3])
 def test_upgrade_and_newer_database(tmp_path, monkeypatch, version):
     path = tmp_path / "db"
     with monkeypatch.context() as m:
@@ -89,7 +89,9 @@ def test_upgrade_and_newer_database(tmp_path, monkeypatch, version):
                 )
     with Store(path) as db:
         assert db.get_job(JOB.game, 1) == JOB
-        updated = replace(JOB, head_sha="a" * 40, pending_sha="b" * 40, fix_logs=("failure",))
+        updated = replace(
+            JOB, head_sha="a" * 40, pending_sha="b" * 40, fix_logs=("failure",), pr_created_at=LATER
+        )
         db.save_job(updated)
         assert db.get_job(JOB.game, 1) == updated
         assert db.db.execute("SELECT count(*) FROM usage_per_task").fetchone()[0] == 0

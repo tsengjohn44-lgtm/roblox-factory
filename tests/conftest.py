@@ -126,8 +126,12 @@ class FakeGitHub:
         self.merges = []
         self.changes = []
 
-    def list_issues(self, *, label):
-        return [i for i in self.issues.values() if label in i.label_names and i.state == "open"]
+    def list_issues(self, *, label, state="open"):
+        return [
+            i
+            for i in self.issues.values()
+            if label in i.label_names and (state == "all" or i.state == state)
+        ]
 
     def get_issue(self, number):
         return self.issues[number]
