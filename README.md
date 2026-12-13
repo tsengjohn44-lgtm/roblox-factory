@@ -5,9 +5,38 @@ requests. Each job gets a Git worktree, a local subscription CLI and a tmux
 worker. GitHub Actions verifies the result. The coordinator can retry a failed
 change, ask for human review or merge an eligible PR.
 
-Start with the [architecture](docs/architecture.md) for the job lifecycle or
-the [adapter guide](docs/adapters.md) for game verification. Roblox is the
-first supported platform. Publishing a game remains a human step.
+## Start here — create your first Roblox project on a Mac
+
+You'll create a sample project called `test-obby` in a temporary folder.
+This preview only creates files on your Mac. You can try it without signing
+in to an AI agent, opening Roblox Studio or publishing anything.
+
+1. **Open the project in Terminal.** If you already have the
+   `roblox-factory` folder, open Terminal, type `cd` followed by a space,
+   drag the folder from Finder into Terminal and press Return.
+   If you need to download it first, follow [Install on macOS](#install-on-macos)
+   through the `cd roblox-factory` line, then come back here.
+2. **Check that you have uv.** Type `uv --version` and press Return.
+   If you see a version number, you're ready. If Terminal says
+   `command not found`, [install uv](https://docs.astral.sh/uv/getting-started/installation/)
+   and reopen Terminal in the project folder.
+3. **Create the sample.** Copy this whole block into Terminal and press Return.
+
+   ```sh
+   preview_dir="$(mktemp -d)" &&
+   uv run --locked factory new-game test-obby --platform roblox --dry-run --output-dir "$preview_dir" &&
+   open "$preview_dir/test-obby"
+   ```
+
+4. **Check the result.** Terminal should print `Local preview` and Finder
+   should open the `test-obby` folder. Look for `README.md`, `src` (game code)
+   and `tests` (checks for the code). The setup instructions printed after
+   `Local preview` are for later. You're done with the preview.
+
+When you're ready to run agents, finish [installing the coordinator](#install-on-macos)
+and follow [Creating a game](#creating-a-game) with a fresh game name.
+The [architecture guide](docs/architecture.md) explains how jobs run, and
+the [adapter guide](docs/adapters.md) explains how games are checked.
 
 ## Install on macOS
 
